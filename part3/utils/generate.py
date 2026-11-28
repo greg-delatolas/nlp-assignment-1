@@ -58,7 +58,7 @@ class Generation:
             {"role": "user", "content": f"Input: {question}\nAnswer:"},
         ]
         t = self.tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=True
+            messages, add_generation_prompt=True, tokenize=True, return_dict=False
         )
         if isinstance(t, torch.Tensor):
             t = t.tolist()
