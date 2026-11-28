@@ -12,14 +12,14 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Dataset selection: pass --emotions for the emotion project (see part3/dataset_config.sh)
+# Usage from part3: sbatch generate-0-shot-paraphrases.sh [--emotions] [--model_name MODEL]
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
 INSTRUCTION_TYPE="0-shot"
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 FOLD=0
-INPUT_PARAPHRASED_PATH="${DATA_DIR}/paraphrases/DipperParaphraser/${FOLD}/paraphrases_for_generation.pkl"
+INPUT_PARAPHRASED_PATH="${INPUT_PARAPHRASED_PATH:-${DATA_DIR}/paraphrases/DipperParaphraser/${FOLD}/paraphrases_for_generation.pkl}"
 OUTPUT_PARAPHRASED_PATH="${PRED_DIR}/paraphrases"
 
 echo "Activating environment"

@@ -12,11 +12,11 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Dataset selection: pass --emotions for the emotion project (see part3/dataset_config.sh)
+# Usage from part3: sbatch paraphrase.sh [--emotions] [--model_name MODEL]
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 FOLD=0  
-PARAPHRASE_MODEL="DipperParaphraser"
+PARAPHRASE_MODEL="${MODEL_NAME:-DipperParaphraser}"
 INPUT_PATH="${DATA_DIR}/cross_validation_sets.pkl"
 OUTPUT_PATH="${DATA_DIR}/paraphrases"
 NUM_SAMPLES_PER_CLASS=100
@@ -25,9 +25,12 @@ echo "Activating environment"
 #Add the path to the virtual environment you have created
 source /home/scur0726/nlp1/nlp-assignment-1/.venv/bin/activate
 
-export HF_HOME=/projects/0/gusr0466/eilia/hf_cache
-export NLTK_DATA=/projects/0/gusr0466/eilia/nltk_data
-huggingface-cli download kalpeshk2011/dipper-paraphraser-xxl --max-workers 1
+if [[ "${PARAPHRASE_MODEL}" == "DipperParaphraser" || "${PARAPHRASE_MODEL}" == "kalpeshk2011/dipper-paraphraser-xxl" ]]; then
+  export HF_HOME=${HF_HOME:-/projects/0/gusr0466/eilia/hf_cache}
+  export NLTK_DATA=${NLTK_DATA:-/projects/0/gusr0466/eilia/nltk_data}
+  PARAPHRASE_MODEL="DipperParaphraser"
+  huggingface-cli download kalpeshk2011/dipper-paraphraser-xxl --max-workers 1
+fi
 
 echo "Starting paraphrasing"
 python3 ${UTILS_DIR}/paraphrase.py \

@@ -12,7 +12,7 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Dataset selection: pass --emotions for the emotion project (see part3/dataset_config.sh)
+# Usage from part3: sbatch fine-tuning.sh [--emotions] [--model_name MODEL]
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 FOLD=0

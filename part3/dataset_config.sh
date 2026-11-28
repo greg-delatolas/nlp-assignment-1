@@ -4,13 +4,25 @@
 # Run job scripts from the repository root:
 #     sbatch part3/<script>.sh              # AG News  (tutorial): part3/utils,  part3/data
 #     sbatch part3/<script>.sh --emotions   # emotion  (project):  part3/utils2, part3/data/emotion
+#     sbatch part3/generate-few-shot.sh --emotions --model_name google/gemma-3-1b-it
 # Create the datasets first with: python part3/create_datasets.py [--emotions]
 
 EMOTIONS=false
-for arg in "$@"; do
-  case "${arg}" in
-    --emotions) EMOTIONS=true ;;
-    *) echo "Unknown argument '${arg}' (only --emotions is supported)"; exit 1 ;;
+while (( $# )); do
+  case "$1" in
+    --emotions)
+      EMOTIONS=true
+      shift
+      ;;
+    --model_name)
+      if [[ -z "${2:-}" || "$2" == --* ]]; then
+        echo "--model_name requires a model ID or checkpoint path" >&2
+        exit 1
+      fi
+      MODEL_NAME="$2"
+      shift 2
+      ;;
+    *) echo "Unknown argument '$1' (supported: --emotions, --model_name MODEL)" >&2; exit 1 ;;
   esac
 done
 
@@ -31,6 +43,13 @@ else
   PRED_DIR="part3/predictions"
   LORA_OUTPUT_DIR="part3/lora-models"
   ADAPTER_PATH="/projects/0/gusr0466/eilia/lora-models"  # course-provided AG News adapters
+  # utils2 also provides the AG News task defaults and accepts arbitrary model IDs.
+  if [[ -n "${MODEL_NAME:-}" ]]; then
+    UTILS_DIR="part3/utils2"
+    if [[ "${MODEL_NAME}" != "qwen-0.5b-instruct-ft-lora" ]]; then
+      ADAPTER_PATH="${LORA_OUTPUT_DIR}"
+    fi
+  fi
   TASK_ARGS=()
 fi
 

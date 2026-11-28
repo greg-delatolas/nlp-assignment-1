@@ -5,21 +5,23 @@ import json
 import os
 import random
 
-import nltk
-from nltk.tokenize import sent_tokenize
 import torch
-from transformers import T5Tokenizer, T5ForConditionalGeneration
+from transformers import T5Tokenizer, T5ForConditionalGeneration, pipeline
 
-# Prefer project NLTK data (home quota is full; ~/nltk_data/punkt_tab may be incomplete)
-_NLTK_DATA = os.environ.get("NLTK_DATA", "/projects/0/gusr0466/eilia/nltk_data")
-if _NLTK_DATA not in nltk.data.path:
-    nltk.data.path.insert(0, _NLTK_DATA)
-
+if __package__:
+    from .model_names import model_label, model_source
+else:
+    from model_names import model_label, model_source
 
 #This coding block for the DipperParaphraser class is borrowed by the authors of the original paper as the suggested
 #method to use their model. See https://huggingface.co/kalpeshk2011/dipper-paraphraser-xxl for more details.
 class DipperParaphraser(object):
     def __init__(self, model="kalpeshk2011/dipper-paraphraser-xxl", verbose=True):
+        import nltk
+
+        nltk_data = os.environ.get("NLTK_DATA", "/projects/0/gusr0466/eilia/nltk_data")
+        if nltk_data not in nltk.data.path:
+            nltk.data.path.insert(0, nltk_data)
         time1 = time.time()
         self.tokenizer = T5Tokenizer.from_pretrained('google/t5-v1_1-xxl')
         self.model = T5ForConditionalGeneration.from_pretrained(model, device_map="auto", torch_dtype=torch.float16)
@@ -44,6 +46,7 @@ class DipperParaphraser(object):
         order_code = int(100 - order_diversity)
 
         input_text = " ".join(input_text.split())
+        from nltk.tokenize import sent_tokenize
         sentences = sent_tokenize(input_text)
         prefix = " ".join(prefix.replace("\n", " ").split())
         output_text = ""
@@ -82,13 +85,23 @@ if __name__ == "__main__":
     args.add_argument("--seed", type=int, default=42)
     args = args.parse_args()
 
-    output_path = os.path.join(args.output_path, args.paraphrase_model, str(args.fold))
+    output_path = os.path.join(args.output_path, model_label(args.paraphrase_model), str(args.fold))
     os.makedirs(output_path, exist_ok=True)
 
     if args.paraphrase_model == "DipperParaphraser":
         dp = DipperParaphraser()
+        def paraphrase(sentence):
+            return dp.paraphrase(sentence, lex_diversity=args.lex_diversity, order_diversity=args.order_diversity,
+                                 do_sample=args.do_sample, top_p=args.top_p, top_k=args.top_k, max_length=args.max_length)
     else:
-        raise ValueError(f"Paraphrase model {args.paraphrase_model} not supported")
+        generator = pipeline("text-generation", model=model_source(args.paraphrase_model),
+                             device=0 if torch.cuda.is_available() else -1)
+        def paraphrase(sentence):
+            messages = [{"role": "user", "content":
+                         f"Paraphrase the following text. Preserve its meaning and return only the paraphrase.\n\n{sentence}"}]
+            result = generator(messages, max_new_tokens=args.max_length, do_sample=args.do_sample,
+                               top_p=args.top_p, top_k=args.top_k, return_full_text=False)
+            return result[0]["generated_text"].strip()
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -110,7 +123,7 @@ if __name__ == "__main__":
         for idx in idx_class_sampled:
             sentence = set_validation[idx][0]
             label = set_validation[idx][1]
-            paraphrased_text = dp.paraphrase(sentence, lex_diversity=args.lex_diversity, order_diversity=args.order_diversity, do_sample=args.do_sample, top_p=args.top_p, top_k=args.top_k, max_length=args.max_length)        
+            paraphrased_text = paraphrase(sentence)
             paraphrases.append({"sentence": sentence, "paraphrased_sentence": paraphrased_text, "label": label, "original_order_idx": idx})
             gen_text.append((paraphrased_text, label))
             
@@ -129,13 +142,13 @@ if __name__ == "__main__":
     metadata = {
         "paraphrase_model": args.paraphrase_model,
         "fold": args.fold,
-        "lex_diversity": args.lex_diversity,
-        "order_diversity": args.order_diversity,
         "top_p": args.top_p,
         "top_k": args.top_k,
         "max_length": args.max_length,
         "do_sample": args.do_sample,
         "num_samples_per_class": args.num_samples_per_class
     }
+    if args.paraphrase_model == "DipperParaphraser":
+        metadata.update(lex_diversity=args.lex_diversity, order_diversity=args.order_diversity)
     with open(f"{output_path}/metadata.json", "w") as f:
         json.dump(metadata, f)
