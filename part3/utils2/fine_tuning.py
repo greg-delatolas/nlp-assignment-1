@@ -10,11 +10,19 @@ from transformers import AutoTokenizer,AutoModelForCausalLM, DataCollatorForLang
 from peft import LoraConfig, get_peft_model
 from trl import SFTConfig, SFTTrainer
 
+try:  # imported as part of a package
+    from .generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
+except ImportError:  # run as a script: python part3/utils2/fine_tuning.py
+    from generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
+
 class FineTuning:
-    def __init__(self, device: str, model_name: str, use_bf16: bool):
+    def __init__(self, device: str, model_name: str, use_bf16: bool,
+                 class_names: list = DEFAULT_CLASS_NAMES, task_description: str = DEFAULT_TASK_DESCRIPTION):
         self.device = device
         self.model_name = model_name
         self.use_bf16 = use_bf16
+        self.class_names = class_names
+        self.task_description = task_description
 
         self._load_tokenizer_and_model()
     
@@ -78,12 +86,11 @@ class FineTuning:
         self.model.print_trainable_parameters()
 
     def _create_text_from_example(self, example):
-        instruction = """You are a bot that predicts the category of a news article. 
-        The options are: (A) World, (B) Sports, (C) Business, (D) Science/Technology. 
-        Just respond with the letter of the category (A/B/C/D).\n\n"""
+        # Same instruction as generate.py so train and inference prompts match
+        instruction = build_instruction(self.class_names, self.task_description)
 
-        #{0: "World", 1: "Sports", 2: "Business", 3: "Science/Technology"}
-        map_label_to_topic = {0: "A", 1: "B", 2: "C", 3: "D"}
+        # label id i -> letter chr(ord("A") + i)
+        map_label_to_topic = class_letters(self.class_names)
         topic = map_label_to_topic[example[1]]
 
         instance = f"Input: {example[0]}\nAnswer:"
@@ -154,6 +161,7 @@ class FineTuning:
         meta_data["lora_config"] = self.lora_config.__dict__
         meta_data["model_name"] = self.model_name
         meta_data["fold"] = fold
+        meta_data["class_names"] = self.class_names
 
         with open(f"{fold_dir}/meta_data.json", "w") as f:
             json.dump(meta_data, f, indent=2, default=str)
@@ -187,6 +195,9 @@ if __name__ == "__main__":
     args.add_argument("--target_modules", nargs="+", default=["q_proj", "k_proj", "v_proj", "o_proj"])
     args.add_argument("--bias", type=str, default="none")
     args.add_argument("--task_type", type=str, default="CAUSAL_LM")
+    # Class names in label-id order (id 0 -> first name). Default: AG News.
+    args.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
+    args.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
     args = args.parse_args()
 
     random.seed(args.seed)
@@ -194,7 +205,8 @@ if __name__ == "__main__":
     # Create the output directory
     os.makedirs(args.output_dir, exist_ok=True)
     
-    ft = FineTuning(device=args.device, model_name=args.model_name, use_bf16=args.use_bf16)
+    ft = FineTuning(device=args.device, model_name=args.model_name, use_bf16=args.use_bf16,
+                    class_names=args.class_names, task_description=args.task_description)
 
     ft.load_lora_config(r=args.r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=args.target_modules, bias=args.bias, task_type=args.task_type)
     ft.load_training_arguments(output_dir=args.output_dir, num_train_epochs=args.num_train_epochs, per_device_train_batch_size=args.per_device_train_batch_size, per_device_eval_batch_size=args.per_device_eval_batch_size, learning_rate=args.learning_rate, logging_steps=args.logging_steps, save_strategy=args.save_strategy, report_to=args.report_to, eval_steps=args.eval_steps, eval_strategy=args.eval_strategy, save_steps=args.save_steps)

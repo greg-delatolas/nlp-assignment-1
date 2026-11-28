@@ -1,0 +1,125 @@
+"""Create the pickled datasets used by the part3 job scripts.
+
+Usage (from the repository root):
+    python part3/create_datasets.py              # AG News  -> part3/data/          (tutorial)
+    python part3/create_datasets.py --emotions   # emotion  -> part3/data/emotion/  (project)
+
+Every pickle has the layout the utils scripts expect:
+    [ {fold: {"training": [(text, label), ...], "validation": [(text, label), ...]}, ...} ]
+
+AG News (same as tutorial.ipynb):
+    cross_validation_sets.pkl  k-fold CV over the AG News training split
+    ood_set.pkl                BBC news (entertainment removed), labels mapped to AG News ids
+
+Emotion (dair-ai/emotion, same pool/devtest as part2/project.ipynb):
+    cross_validation_sets.pkl  k-fold CV over train+validation minus the devtest set
+    devtest_set.pkl            fold 0 = {training: CV pool, validation: 100-per-class devtest}
+    test_set.pkl               fold 0 = {training: CV pool, validation: official test split}
+    ood_set.pkl                GoEmotions single-label examples whose label is one of the 6 classes
+"""
+import argparse
+import os
+import pickle
+import sys
+from pathlib import Path
+
+import numpy as np
+from datasets import concatenate_datasets, load_dataset
+
+PART3_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(PART3_DIR.parent))
+import part1  # noqa: E402
+
+EMOTION_CLASSES = ["sadness", "joy", "love", "anger", "fear", "surprise"]  # dair-ai/emotion label order
+
+
+def save(obj, path):
+    os.makedirs(path.parent, exist_ok=True)
+    with open(path, "wb") as f:
+        pickle.dump(obj, f)
+    print(f"Saved {path}")
+
+
+def cv_sets(pairs, num_folds, seeds):
+    return [part1.experiment.cross_validation_split(pairs=pairs, k=num_folds, seed=s) for s in seeds]
+
+
+def summary(name, pairs):
+    labels, counts = np.unique([l for _, l in pairs], return_counts=True)
+    print(f"{name}: {len(pairs)} examples, per label {dict(zip(labels.tolist(), counts.tolist()))}")
+
+
+def create_ag_news(out_dir, num_folds, seeds):
+    dataset = load_dataset("fancyzhx/ag_news")
+    pairs = list(zip(dataset["train"]["text"], dataset["train"]["label"]))
+    summary("AG News train", pairs)
+    save(cv_sets(pairs, num_folds, seeds), out_dir / "cross_validation_sets.pkl")
+
+    # OOD: BBC news, entertainment has no AG News counterpart
+    ood = load_dataset("SetFit/bbc-news")
+    mapping = {"politics": 0, "sport": 1, "business": 2, "tech": 3, "entertainment": -1}
+
+    def mapped(split):
+        return [(x["text"], mapping[x["label_text"]]) for x in ood[split] if mapping[x["label_text"]] != -1]
+
+    ood_train, ood_test = mapped("train"), mapped("test")
+    summary("BBC OOD test", ood_test)
+    save([{0: {"training": ood_train, "validation": ood_test}}], out_dir / "ood_set.pkl")
+
+
+def create_emotion(out_dir, num_folds, seeds, devtest_per_class, devtest_seed):
+    dataset = load_dataset("dair-ai/emotion", "split")
+    assert dataset["train"].features["label"].names == EMOTION_CLASSES
+
+    # Same pool and devtest hold-out as part2/project.ipynb
+    pool = concatenate_datasets([dataset["train"], dataset["validation"]])
+    rng = np.random.default_rng(devtest_seed)
+    pool_labels = np.asarray(pool["label"])
+    devtest_idx = np.sort(np.concatenate([
+        rng.choice(np.flatnonzero(pool_labels == l), size=devtest_per_class, replace=False)
+        for l in range(len(EMOTION_CLASSES))
+    ]))
+    train_idx = np.setdiff1d(np.arange(len(pool)), devtest_idx)
+
+    train = pool.select(train_idx)
+    devtest = pool.select(devtest_idx)
+    train_pairs = list(zip(train["text"], train["label"]))
+    devtest_pairs = list(zip(devtest["text"], devtest["label"]))
+    test_pairs = list(zip(dataset["test"]["text"], dataset["test"]["label"]))
+    summary("emotion CV pool", train_pairs)
+    summary("emotion devtest", devtest_pairs)
+    summary("emotion test", test_pairs)
+
+    save(cv_sets(train_pairs, num_folds, seeds), out_dir / "cross_validation_sets.pkl")
+    save([{0: {"training": train_pairs, "validation": devtest_pairs}}], out_dir / "devtest_set.pkl")
+    save([{0: {"training": train_pairs, "validation": test_pairs}}], out_dir / "test_set.pkl")
+
+    # OOD: GoEmotions (Reddit comments) has all 6 classes among its 28 labels.
+    # Keep single-label examples whose label is one of ours, remapped to dair-ai ids.
+    go = load_dataset("google-research-datasets/go_emotions", "simplified")
+    go_names = go["train"].features["labels"].feature.names
+    to_ours = {go_names.index(n): i for i, n in enumerate(EMOTION_CLASSES)}
+
+    def mapped(split):
+        return [(x["text"], to_ours[x["labels"][0]]) for x in go[split]
+                if len(x["labels"]) == 1 and x["labels"][0] in to_ours]
+
+    ood_train, ood_test = mapped("train"), mapped("test")
+    summary("GoEmotions OOD test", ood_test)
+    save([{0: {"training": ood_train, "validation": ood_test}}], out_dir / "ood_set.pkl")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--emotions", action="store_true", help="create the dair-ai/emotion datasets instead of AG News")
+    parser.add_argument("--num_folds", type=int, default=5)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="one CV split per seed; scripts use the first")
+    parser.add_argument("--devtest_per_class", type=int, default=100, help="emotion only (part2 used 100)")
+    parser.add_argument("--devtest_seed", type=int, default=0, help="emotion only (part2 used 0)")
+    args = parser.parse_args()
+
+    if args.emotions:
+        create_emotion(PART3_DIR / "data" / "emotion", args.num_folds, args.seeds,
+                       args.devtest_per_class, args.devtest_seed)
+    else:
+        create_ag_news(PART3_DIR / "data", args.num_folds, args.seeds)

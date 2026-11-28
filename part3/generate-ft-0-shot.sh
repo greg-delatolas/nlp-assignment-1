@@ -8,26 +8,29 @@
 
 date '+[%H:%M:%S-%d/%m/%y]'
 
+# Dataset selection: pass --emotions for the emotion project (see part3/dataset_config.sh)
+source part3/dataset_config.sh "$@"
+
 #Change the directories to correspond to the ones you have saved the project and data
 PROJECT_HOME=${HOME}/nlp1 
 INSTRUCTION_TYPE="0-shot"
 MODEL_NAME="qwen-0.5b-instruct-ft-lora"
-INPUT_ID_PATH="part3/data/cross_validation_sets.pkl"
-OUTPUT_ID_PATH="part3/predictions"
-ADAPTER_PATH="/projects/0/gusr0466/eilia/lora-models"
+INPUT_ID_PATH="${DATA_DIR}/cross_validation_sets.pkl"
+OUTPUT_ID_PATH="${PRED_DIR}"
 
 echo "Activating environment"
 #Add the path to the virtual environment you have created
-source /home/eilia/nlp1-student/.venv/bin/activate
+source /home/scur0726/nlp1/nlp-assignment-1/.venv/bin/activate
 
 echo "Executing python script"
 
 # In order to generate the in-distribution predictions
-python3 part3/utils/generate.py \
+python3 ${UTILS_DIR}/generate.py \
   --instruction_type "${INSTRUCTION_TYPE}" \
   --model_name "${MODEL_NAME}" \
   --input_path "${INPUT_ID_PATH}" \
   --output_path "${OUTPUT_ID_PATH}" \
-  --adapter_path "${ADAPTER_PATH}"
+  --adapter_path "${ADAPTER_PATH}" \
+  "${TASK_ARGS[@]}"
 
 date '+[%H:%M:%S-%d/%m/%y]'

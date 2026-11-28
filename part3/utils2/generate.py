@@ -5,6 +5,7 @@ import argparse
 import os
 import json
 import random
+import re
 from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
 from peft import PeftModel
 from tqdm import tqdm
@@ -168,17 +169,35 @@ class Generation:
             grouped.append(generated_strings[start : start + num_return_sequences])
         return generated_tokens, grouped
 
-def parse_generated_string(generated_string: str) -> int:
-    if "A" in generated_string:
-        return 0
-    elif "B" in generated_string:
-        return 1
-    elif "C" in generated_string:
-        return 2
-    elif "D" in generated_string:
-        return 3
-    else:
-        return -1
+DEFAULT_CLASS_NAMES = ["World", "Sports", "Business", "Science/Technology"]  # AG News label order
+DEFAULT_TASK_DESCRIPTION = "You are a bot that predicts the category of a news article."
+
+
+def class_letters(class_names: list) -> list:
+    # Label id i <-> letter chr(ord("A") + i), e.g. 6 classes -> A..F
+    return [chr(ord("A") + i) for i in range(len(class_names))]
+
+
+def build_instruction(class_names: list = DEFAULT_CLASS_NAMES, task_description: str = DEFAULT_TASK_DESCRIPTION) -> str:
+    letters = class_letters(class_names)
+    options = ", ".join(f"({l}) {n}" for l, n in zip(letters, class_names))
+    return (f"{task_description}\n"
+            f"The options are: {options}.\n"
+            f"Just respond with the letter of the category ({'/'.join(letters)}).")
+
+
+def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CLASS_NAMES) -> int:
+    letters = class_letters(class_names)
+    # First standalone option letter, e.g. "B", "(B)", "B) Sports"
+    match = re.search(rf"\b([{letters[0]}-{letters[-1]}])\b", generated_string)
+    if match:
+        return letters.index(match.group(1))
+    # Fallback: the model answered with the class name instead of the letter
+    lowered = generated_string.lower()
+    for i, name in enumerate(class_names):
+        if name.lower() in lowered:
+            return i
+    return -1
 
 
 if __name__ == "__main__":
@@ -194,6 +213,9 @@ if __name__ == "__main__":
     args.add_argument("--adapter_path", type=str, default=None)
     args.add_argument("--num_examples_per_class", type=int, default=1)
     args.add_argument("--batch_size", type=int, default=16)
+    # Class names in label-id order (id 0 -> first name). Default: AG News.
+    args.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
+    args.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
     args = args.parse_args()
 
     random.seed(args.seed)
@@ -204,27 +226,26 @@ if __name__ == "__main__":
     
     original_model_name = args.model_name.split("-ft")[0]
 
-    instruction = """You are a bot that predicts the category of a news article. 
-            The options are: (A) World, (B) Sports, (C) Business, (D) Science/Technology. 
-            Just respond with the letter of the category (A/B/C/D)."""
+    instruction = build_instruction(args.class_names, args.task_description)
     if args.instruction_type == "few-shot":
         # We use 1 sampled instance from each class from the training set to create the few-shot examples
         examples_folds = {}
         for fold, data in sets[0].items():
             #We randomly choose examples from each class from the training set to create the few-shot examples
-            examples_text = "Here are some examples of inputs and outputs:\n"
+            examples_text = "\nHere are some examples of inputs and outputs:\n"
             examples = data["training"]
             
             #Sample 1 example from each class
             gold_labels = [x[1] for x in examples]
             unique_labels = list(set(gold_labels))
-            # Match instruction / user turn / fine-tuning: Answer: + letter A/B/C/D
-            map_label_to_letter = {0: "A", 1: "B", 2: "C", 3: "D"}
+            # Match instruction / user turn / fine-tuning: Answer: + option letter
+            map_label_to_letter = class_letters(args.class_names)
             for l in unique_labels:
-                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]   
+                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]
                 chosen_index = random.sample(index_for_class, args.num_examples_per_class)
                 letter = map_label_to_letter[l]
-                examples_text += f"Input: {examples[chosen_index[0]][0]}\nAnswer: {letter}\n"
+                for ci in chosen_index:
+                    examples_text += f"Input: {examples[ci][0]}\nAnswer: {letter}\n"
             
             examples_folds[fold] = instruction + examples_text
             print(examples_folds)
@@ -253,7 +274,7 @@ if __name__ == "__main__":
                 save_data_dict[fold][idx] = {
                     "sentence": sentence,
                     "generated_string": generated_string,
-                    "predicted_label": parse_generated_string(generated_string),
+                    "predicted_label": parse_generated_string(generated_string, args.class_names),
                     "label": label,
                 }
 
@@ -283,7 +304,7 @@ if __name__ == "__main__":
                 for i, generated_string in zip(batch_idxs, generated_strings):
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_generated_string(
-                        generated_string
+                        generated_string, args.class_names
                     )
         
         #Save the predictions for fold

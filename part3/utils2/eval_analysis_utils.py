@@ -4,10 +4,12 @@ from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_sc
 from datasets import load_dataset
 
 
-def evaluate_predictions(output_path, model_name, instruction_type, print_results=True):
+def evaluate_predictions(output_path, model_name, instruction_type, print_results=True, labels=None):
     """A function that processes the predictions given the path you have used to save 
     the predictions and the model name and instruction type you have used,
-    and returns the classification scores for each assessed fold"""
+    and returns the classification scores for each assessed fold.
+    labels: optional list of valid label ids (e.g. list(range(6))) to macro-average over,
+    so unparseable predictions (-1) count as errors but not as an extra class."""
     predictions = os.listdir(output_path)
     predictions = [p for p in predictions if (model_name + "_") in p and instruction_type in p]
 
@@ -28,9 +30,9 @@ def evaluate_predictions(output_path, model_name, instruction_type, print_result
 
         dict_performance[fold] = {
             "accuracy": accuracy_score(gold, preds),
-            "precision": precision_score(gold, preds, average="macro"),
-            "recall": recall_score(gold, preds, average="macro"),
-            "f1": f1_score(gold, preds, average="macro")
+            "precision": precision_score(gold, preds, average="macro", labels=labels, zero_division=0),
+            "recall": recall_score(gold, preds, average="macro", labels=labels, zero_division=0),
+            "f1": f1_score(gold, preds, average="macro", labels=labels, zero_division=0)
         }
     
     if print_results:
