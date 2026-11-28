@@ -4,6 +4,7 @@
 *.json
 *.pyc
 *.DS_Store
+*.out
 
 # local experiment outputs (models, tables, figures, caches, optuna study)
 results/
