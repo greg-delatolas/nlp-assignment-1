@@ -8,11 +8,14 @@
 
 date '+[%H:%M:%S-%d/%m/%y]'
 
+# Run from the repository root so the relative part3/ paths work wherever sbatch was called from
+PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
+cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
+
 # Dataset selection: pass --emotions for the emotion project (see part3/dataset_config.sh)
-source part3/dataset_config.sh "$@"
+source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
-PROJECT_HOME=${HOME}/nlp1 
 INSTRUCTION_TYPE="0-shot"
 MODEL_NAME="qwen-0.5b-instruct-ft-lora"
 INPUT_ID_PATH="${DATA_DIR}/cross_validation_sets.pkl"
