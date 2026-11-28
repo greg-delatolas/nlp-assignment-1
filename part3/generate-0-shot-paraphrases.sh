@@ -17,7 +17,7 @@ source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_conf
 
 #Change the directories to correspond to the ones you have saved the project and data
 INSTRUCTION_TYPE="0-shot"
-MODEL_NAME="qwen-0.5b-instruct"
+MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 FOLD=0
 INPUT_PARAPHRASED_PATH="${DATA_DIR}/paraphrases/DipperParaphraser/${FOLD}/paraphrases_for_generation.pkl"
 OUTPUT_PARAPHRASED_PATH="${PRED_DIR}/paraphrases"

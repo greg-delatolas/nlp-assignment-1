@@ -16,7 +16,7 @@ cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 FOLD=0
-MODEL_NAME="qwen-0.5b-instruct"
+MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_PATH="${DATA_DIR}/cross_validation_sets.pkl"
 OUTPUT_DIR="${LORA_OUTPUT_DIR}"
 

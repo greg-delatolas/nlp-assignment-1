@@ -10,10 +10,12 @@ from transformers import AutoTokenizer,AutoModelForCausalLM, DataCollatorForLang
 from peft import LoraConfig, get_peft_model
 from trl import SFTConfig, SFTTrainer
 
-try:  # imported as part of a package
+if __package__:
     from .generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
-except ImportError:  # run as a script: python part3/utils2/fine_tuning.py
+    from .model_names import model_label, model_source
+else:
     from generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
+    from model_names import model_label, model_source
 
 class FineTuning:
     def __init__(self, device: str, model_name: str, use_bf16: bool,
@@ -32,21 +34,17 @@ class FineTuning:
         if self.use_bf16 and torch.cuda.is_available():
             kwargs["torch_dtype"] = torch.bfloat16
         
-        if self.model_name == "llama-3b-instruct":
-            mid = "meta-llama/Llama-3.2-3B-Instruct"
-        elif self.model_name == "qwen-0.5b-instruct":
-            mid = "Qwen/Qwen2.5-0.5B-Instruct"
-        else:
-            raise ValueError(f"Model {self.model_name} not found")
-
-        self.tokenizer = AutoTokenizer.from_pretrained(mid)
+        source = model_source(self.model_name)
+        self.tokenizer = AutoTokenizer.from_pretrained(source)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.model = AutoModelForCausalLM.from_pretrained(mid, **kwargs)
+        self.model = AutoModelForCausalLM.from_pretrained(source, **kwargs)
         self.model.to(self.device)
       
     def load_lora_config(self, r: int, lora_alpha: int, lora_dropout: float, target_modules: list[str], bias: str, task_type: str):
         # Configure LoRA parameters
+        if target_modules is None and self.model.config.model_type in {"llama", "qwen2"}:
+            target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
         self.lora_config = LoraConfig(
             r=r,
             lora_alpha=lora_alpha,
@@ -146,7 +144,7 @@ class FineTuning:
         trainer.train()
 
         # Save train/eval losses logged during training
-        fold_dir = f"{output_dir}/{self.model_name}-fold-{fold}"
+        fold_dir = os.path.join(output_dir, f"{model_label(self.model_name)}-fold-{fold}")
         os.makedirs(fold_dir, exist_ok=True)
         with open(f"{fold_dir}/trainer_log_history.json", "w") as f:
             json.dump(trainer.state.log_history, f, indent=2)
@@ -174,7 +172,8 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("--fold", type=int, default=None)
     args.add_argument("--device", type=str, default="cuda")
-    args.add_argument("--model_name", type=str, default="qwen-0.5b-instruct")
+    args.add_argument("--model_name", default="qwen-0.5b-instruct",
+                      help="Hub ID, local checkpoint directory, or course alias for a decoder-only chat model")
     args.add_argument("--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl")
     args.add_argument("--use_bf16", action=argparse.BooleanOptionalAction, default=True)
     args.add_argument("--output_dir", type=str, default="/home/eilia/nlp1/part3/lora-models")
@@ -192,7 +191,8 @@ if __name__ == "__main__":
     args.add_argument("--r", type=int, default=8)
     args.add_argument("--lora_alpha", type=int, default=16)
     args.add_argument("--lora_dropout", type=float, default=0.05)
-    args.add_argument("--target_modules", nargs="+", default=["q_proj", "k_proj", "v_proj", "o_proj"])
+    args.add_argument("--target_modules", nargs="+",
+                      help="LoRA target modules (default: Q/K/V/O projections for Llama and Qwen2, PEFT defaults otherwise)")
     args.add_argument("--bias", type=str, default="none")
     args.add_argument("--task_type", type=str, default="CAUSAL_LM")
     # Class names in label-id order (id 0 -> first name). Default: AG News.
@@ -230,9 +230,3 @@ if __name__ == "__main__":
     else:
         for fold in folds.keys():
             training_set_from_cross_validation_sets(folds=folds, fold=fold, output_dir=args.output_dir)
-
-        
-
-        
-        
-        
