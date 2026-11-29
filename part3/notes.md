@@ -153,3 +153,24 @@ sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_
 sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt2
 sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt3
 sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt4
+
+### Different number of examples in few-shot
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 1
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 2
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 4
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 8
+
+
+#----
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 1
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 2
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 4
+
+sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 8
