@@ -4,7 +4,8 @@ import pickle
 import argparse
 import os
 import json
-import random
+import sys
+from pathlib import Path
 from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
 from peft import PeftModel
 from tqdm import tqdm
@@ -194,9 +195,8 @@ if __name__ == "__main__":
     args.add_argument("--adapter_path", type=str, default=None)
     args.add_argument("--num_examples_per_class", type=int, default=1)
     args.add_argument("--batch_size", type=int, default=16)
+    args.add_argument("--instruction", help="Full system instruction, before any few-shot examples")
     args = args.parse_args()
-
-    random.seed(args.seed)
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -207,29 +207,17 @@ if __name__ == "__main__":
     instruction = """You are a bot that predicts the category of a news article. 
             The options are: (A) World, (B) Sports, (C) Business, (D) Science/Technology. 
             Just respond with the letter of the category (A/B/C/D)."""
+    if args.instruction is not None:
+        instruction = args.instruction
     if args.instruction_type == "few-shot":
-        # We use 1 sampled instance from each class from the training set to create the few-shot examples
-        examples_folds = {}
-        for fold, data in sets[0].items():
-            #We randomly choose examples from each class from the training set to create the few-shot examples
-            examples_text = "Here are some examples of inputs and outputs:\n"
-            examples = data["training"]
-            
-            #Sample 1 example from each class
-            gold_labels = [x[1] for x in examples]
-            unique_labels = list(set(gold_labels))
-            # Match instruction / user turn / fine-tuning: Answer: + letter A/B/C/D
-            map_label_to_letter = {0: "A", 1: "B", 2: "C", 3: "D"}
-            for l in unique_labels:
-                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]   
-                chosen_index = random.sample(index_for_class, args.num_examples_per_class)
-                letter = map_label_to_letter[l]
-                examples_text += f"Input: {examples[chosen_index[0]][0]}\nAnswer: {letter}\n"
-            
-            examples_folds[fold] = instruction + examples_text
-            print(examples_folds)
-    elif args.instruction_type != "0-shot":
-        raise ValueError(f"Instruction type {args.instruction_type} not found")
+        # Support direct execution from either utils directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from few_shot import build_fold_instructions
+
+        examples_folds = build_fold_instructions(
+            sets[0], instruction, "ABCD", args.num_examples_per_class, args.seed
+        )
+        print(examples_folds)
 
     os.makedirs(args.output_path, exist_ok=True)
 

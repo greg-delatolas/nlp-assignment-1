@@ -12,7 +12,8 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Usage from part3: sbatch generate-few-shot-ood.sh [--emotions] [--model_name MODEL]
+# Usage from part3: sbatch generate-few-shot-ood.sh [--emotions] [--model_name MODEL] [--num_examples_per_class N]
+ALLOW_FEW_SHOT_COUNT=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
@@ -32,6 +33,6 @@ python3 ${UTILS_DIR}/generate.py \
   --model_name "${MODEL_NAME}" \
   --input_path "${INPUT_OOD_PATH}" \
   --output_path "${OUTPUT_OOD_PATH}" \
-  "${TASK_ARGS[@]}"
+  "${TASK_ARGS[@]}" || exit $?
 
 date '+[%H:%M:%S-%d/%m/%y]'

@@ -4,15 +4,18 @@ import pickle
 import argparse
 import os
 import json
-import random
+import sys
+from pathlib import Path
 import re
 from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
 from peft import PeftModel
 from tqdm import tqdm
 
 if __package__:
+    from .prompt_catalog import DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION, build_instruction, class_letters
     from .model_names import LEGACY_LORA_NAME, model_label, model_source, prediction_label
 else:
+    from prompt_catalog import DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION, build_instruction, class_letters
     from model_names import LEGACY_LORA_NAME, model_label, model_source, prediction_label
 
 class Generation:
@@ -164,23 +167,6 @@ class Generation:
             grouped.append(generated_strings[start : start + num_return_sequences])
         return generated_tokens, grouped
 
-DEFAULT_CLASS_NAMES = ["World", "Sports", "Business", "Science/Technology"]  # AG News label order
-DEFAULT_TASK_DESCRIPTION = "You are a bot that predicts the category of a news article."
-
-
-def class_letters(class_names: list) -> list:
-    # Label id i <-> letter chr(ord("A") + i), e.g. 6 classes -> A..F
-    return [chr(ord("A") + i) for i in range(len(class_names))]
-
-
-def build_instruction(class_names: list = DEFAULT_CLASS_NAMES, task_description: str = DEFAULT_TASK_DESCRIPTION) -> str:
-    letters = class_letters(class_names)
-    options = ", ".join(f"({l}) {n}" for l, n in zip(letters, class_names))
-    return (f"{task_description}\n"
-            f"The options are: {options}.\n"
-            f"Just respond with the letter of the category ({'/'.join(letters)}).")
-
-
 def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CLASS_NAMES) -> int:
     letters = class_letters(class_names)
     # First standalone option letter, e.g. "B", "(B)", "B) Sports"
@@ -212,11 +198,10 @@ if __name__ == "__main__":
     # Class names in label-id order (id 0 -> first name). Default: AG News.
     parser.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
     parser.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
+    parser.add_argument("--instruction", help="Full system instruction, before any few-shot examples")
     args = parser.parse_args()
     if args.model_name == LEGACY_LORA_NAME and args.adapter_path is None:
         parser.error(f"--adapter_path is required for {LEGACY_LORA_NAME}")
-
-    random.seed(args.seed)
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -225,31 +210,16 @@ if __name__ == "__main__":
     base_label = model_label(args.model_name)
     output_label = prediction_label(args.model_name, use_adapter=args.adapter_path is not None)
 
-    instruction = build_instruction(args.class_names, args.task_description)
+    instruction = args.instruction or build_instruction(args.class_names, args.task_description)
     if args.instruction_type == "few-shot":
-        # We use 1 sampled instance from each class from the training set to create the few-shot examples
-        examples_folds = {}
-        for fold, data in sets[0].items():
-            #We randomly choose examples from each class from the training set to create the few-shot examples
-            examples_text = "\nHere are some examples of inputs and outputs:\n"
-            examples = data["training"]
-            
-            #Sample 1 example from each class
-            gold_labels = [x[1] for x in examples]
-            unique_labels = list(set(gold_labels))
-            # Match instruction / user turn / fine-tuning: Answer: + option letter
-            map_label_to_letter = class_letters(args.class_names)
-            for l in unique_labels:
-                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]
-                chosen_index = random.sample(index_for_class, args.num_examples_per_class)
-                letter = map_label_to_letter[l]
-                for ci in chosen_index:
-                    examples_text += f"Input: {examples[ci][0]}\nAnswer: {letter}\n"
-            
-            examples_folds[fold] = instruction + examples_text
-            print(examples_folds)
-    elif args.instruction_type != "0-shot":
-        raise ValueError(f"Instruction type {args.instruction_type} not found")
+        # Support direct execution from either utils directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from few_shot import build_fold_instructions
+
+        examples_folds = build_fold_instructions(
+            sets[0], instruction, class_letters(args.class_names), args.num_examples_per_class, args.seed
+        )
+        print(examples_folds)
 
     os.makedirs(args.output_path, exist_ok=True)
 

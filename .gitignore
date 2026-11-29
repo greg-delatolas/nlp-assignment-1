@@ -2,6 +2,7 @@
 *.txt
 *.pt
 *.json
+!/part3/prompts.json
 *.pyc
 *.DS_Store
 *.out

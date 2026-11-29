@@ -28,3 +28,14 @@
 ## Extra mile
 * Write the prompt 2 times.
 * Chain of thought.
+
+
+## How to call the .sh files 
+
+sbatch part3/generate-0-shot.sh --emotions --prompt prompt1
+
+sbatch part3/generate-few-shot.sh --emotions --prompt prompt1 --num_examples_per_class 3
+
+sbatch part3/generate-few-shot.sh --prompt prompt2 --num_examples_per_class 2
+
+sbatch part3/generate-few-shot-ood.sh --emotions --num_examples_per_class 2
