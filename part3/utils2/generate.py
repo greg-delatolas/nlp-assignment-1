@@ -83,9 +83,9 @@ class Generation:
             padded["attention_mask"].to(self.device),
         )
 
-    def _gen_kw(self):
+    def _gen_kw(self, max_new_tokens=None):
         return {
-            "max_new_tokens": self.max_new_tokens,
+            "max_new_tokens": max_new_tokens or self.max_new_tokens,
             "num_beams": 1,
             "pad_token_id": self.tokenizer.pad_token_id,
             "use_cache": True,
@@ -104,7 +104,7 @@ class Generation:
         )
         return generated_tokens, generated_strings[0]
 
-    def generate_greedy_batch(self, questions: list, instruction: str):
+    def generate_greedy_batch(self, questions: list, instruction: str, max_new_tokens: int = None):
         input_ids, attention_mask = self._batch_inputs(questions, instruction)
         with torch.inference_mode():
             outputs = self.model.generate(
@@ -113,7 +113,7 @@ class Generation:
                 do_sample=False,
                 temperature=0.0,
                 top_k=0,
-                **self._gen_kw(),
+                **self._gen_kw(max_new_tokens),
             )
         return self._decode_new_tokens(outputs, input_ids.shape[-1])
 
@@ -137,6 +137,7 @@ class Generation:
         seed: int = 42,
         temperature: float = 1.0,
         top_p: float = 1.0,
+        max_new_tokens: int = None,
     ):
         torch.manual_seed(seed)
         set_seed(seed)
@@ -150,7 +151,7 @@ class Generation:
                 temperature=temperature,
                 top_p=top_p,
                 num_return_sequences=num_return_sequences,
-                **self._gen_kw(),
+                **self._gen_kw(max_new_tokens),
             )
 
         generated_tokens, generated_strings = self._decode_new_tokens(
@@ -186,6 +187,20 @@ def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CL
     return -1
 
 
+def answer_token_budget(tokenizer, answers: list, margin: int = 2) -> int:
+    """Smallest max_new_tokens that fits every expected answer in its common surface forms.
+
+    answers are the letters (A, B, ...) or the class names (joy, surprise, ...). The variants cover
+    capitalisation, "(A)" and a trailing period; margin leaves room for whitespace/EOS tokens.
+    """
+    variants = []
+    for a in answers:
+        for v in (a, a.lower(), a.capitalize(), a.upper()):
+            variants += [v, f" {v}", f"({v})", f"{v}."]
+    longest = max(len(tokenizer(v, add_special_tokens=False)["input_ids"]) for v in variants)
+    return max(4, longest + margin)
+
+
 if __name__ == "__main__":
     # Parse arguments
     parser = argparse.ArgumentParser()
@@ -200,7 +215,12 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--adapter_path", help="Fine-tuning output directory containing the per-fold adapters")
     parser.add_argument("--num_examples_per_class", type=int, default=1)
-    parser.add_argument("--batch_size", type=int, default=16)
+    parser.add_argument("--batch_size", type=int, default=64,
+                        help="Starting batch size; halved automatically on CUDA out-of-memory")
+    parser.add_argument("--max_new_tokens", type=int, default=None,
+                        help="Greedy-pass token budget. Default: just enough for the longest letter/class name")
+    parser.add_argument("--retry_max_new_tokens", type=int, default=32,
+                        help="Budget for the sampling retries of unparseable answers (rare, so it can be larger)")
     # Class names in label-id order (id 0 -> first name). Default: AG News.
     parser.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
     parser.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
@@ -246,59 +266,84 @@ if __name__ == "__main__":
 
     os.makedirs(args.output_path, exist_ok=True)
 
-    def generate_predictions(gen, data, save_data_dict, fold: int, instruction: str, seed: int, batch_size: int):
-        save_data_dict[fold] = {}
+    answers = args.class_names if args.answer_format == "class_name" else class_letters(args.class_names)
+    # Shared across folds: once a batch size has run out of memory, later folds start lower.
+    batch_state = {"size": args.batch_size}
+
+    def run_in_batches(sentences, idxs, generate_fn, desc):
+        """Run generate_fn over sentences[idxs] in batches and return {idx: generated_string}.
+
+        Sentences are sorted by length so each batch pads to a similar length (less wasted compute),
+        longest first so an out-of-memory error shows up in the first batch. On CUDA OOM the batch
+        size is halved and the batch is retried. Results are keyed by the original index.
+        """
+        order = sorted(idxs, key=lambda i: len(sentences[i]), reverse=True)
+        results = {}
+        start = 0
+        with tqdm(total=len(order), desc=desc) as pbar:
+            while start < len(order):
+                batch_idxs = order[start : start + batch_state["size"]]
+                try:
+                    _, strings = generate_fn([sentences[i] for i in batch_idxs])
+                except torch.cuda.OutOfMemoryError:
+                    if batch_state["size"] == 1:
+                        raise
+                    torch.cuda.empty_cache()
+                    batch_state["size"] = max(1, batch_state["size"] // 2)
+                    print(f"CUDA out of memory: retrying with batch size {batch_state['size']}")
+                    continue
+                results.update(zip(batch_idxs, strings))
+                start += len(batch_idxs)
+                pbar.update(len(batch_idxs))
+        return results
+
+    def generate_predictions(gen, data, save_data_dict, fold: int, instruction: str, seed: int):
         data = list(data)
         n = len(data)
+        sentences = [s for s, _ in data]
+        max_new_tokens = args.max_new_tokens or answer_token_budget(gen.tokenizer, answers)
+        print(f"fold {fold}: batch size {batch_state['size']}, max_new_tokens {max_new_tokens} "
+              f"(retries: {args.retry_max_new_tokens})")
 
-        # Pass 1: batched greedy decoding
-        for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} greedy"):
-            batch = data[start : start + batch_size]
-            sentences = [s for s, _ in batch]
-            labels = [l for _, l in batch]
-
-            _, generated_strings = gen.generate_greedy_batch(sentences, instruction)
-
-            for offset, (sentence, label, generated_string) in enumerate(
-                zip(sentences, labels, generated_strings)
-            ):
-                idx = start + offset
-                save_data_dict[fold][idx] = {
-                    "sentence": sentence,
-                    "generated_string": generated_string,
-                    "predicted_label": parse_generated_string(generated_string, args.class_names, args.answer_format),
-                    "label": label,
-                }
+        # Pass 1: batched greedy decoding with a budget just large enough for the answer
+        greedy = run_in_batches(
+            sentences, range(n),
+            lambda batch: gen.generate_greedy_batch(batch, instruction, max_new_tokens=max_new_tokens),
+            desc=f"fold {fold} greedy",
+        )
+        # Keep the original order: paraphrase analysis looks predictions up by index
+        save_data_dict[fold] = {
+            i: {
+                "sentence": sentences[i],
+                "generated_string": greedy[i],
+                "predicted_label": parse_generated_string(greedy[i], args.class_names, args.answer_format),
+                "label": data[i][1],
+            }
+            for i in range(n)
+        }
 
         # Pass 2: batched sampling retries for invalid predictions
         for try_count in range(3):
-            failed_idxs = [
-                i for i in range(n)
-                if save_data_dict[fold][i]["predicted_label"] == -1
-            ]
+            failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
-
-            for start in tqdm(
-                range(0, len(failed_idxs), batch_size),
+            retried = run_in_batches(
+                sentences, failed_idxs,
+                lambda batch: gen.generate_samples_batch(
+                    batch, instruction, num_return_sequences=1, seed=(seed + try_count),
+                    max_new_tokens=max(args.retry_max_new_tokens, max_new_tokens),
+                ),
                 desc=f"fold {fold} retry {try_count + 1}",
-            ):
-                batch_idxs = failed_idxs[start : start + batch_size]
-                sentences = [save_data_dict[fold][i]["sentence"] for i in batch_idxs]
-
-                _, generated_strings = gen.generate_samples_batch(
-                    sentences,
-                    instruction,
-                    num_return_sequences=1,
-                    seed=(seed + try_count),
+            )
+            for i, generated_string in retried.items():
+                save_data_dict[fold][i]["generated_string"] = generated_string
+                save_data_dict[fold][i]["predicted_label"] = parse_generated_string(
+                    generated_string, args.class_names, args.answer_format
                 )
 
-                for i, generated_string in zip(batch_idxs, generated_strings):
-                    save_data_dict[fold][i]["generated_string"] = generated_string
-                    save_data_dict[fold][i]["predicted_label"] = parse_generated_string(
-                        generated_string, args.class_names, args.answer_format
-                    )
-        
+        n_failed = sum(v["predicted_label"] == -1 for v in save_data_dict[fold].values())
+        print(f"fold {fold}: {n_failed}/{n} predictions still unparseable after retries")
+
         #Save the predictions for fold
         output_file = os.path.join(args.output_path, f"{output_label}_{args.instruction_type}_{fold}.json")
         with open(output_file, "w") as f:
@@ -330,8 +375,5 @@ if __name__ == "__main__":
             free_generation(gen)
             gen = Generation(args.model_name, device=args.device, adapter_path=resolve_adapter_path(fold))
         fold_instruction = examples_folds[fold] if args.instruction_type == "few-shot" else instruction
-        generate_predictions(
-            gen, data["validation"], predictions, fold, fold_instruction,
-            seed=args.seed, batch_size=args.batch_size,
-        )
+        generate_predictions(gen, data["validation"], predictions, fold, fold_instruction, seed=args.seed)
     free_generation(gen)
