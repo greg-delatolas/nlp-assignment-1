@@ -38,3 +38,46 @@ def prediction_label(model_name, *, use_adapter=False):
     if use_adapter or model_name == LEGACY_LORA_NAME:
         return LEGACY_LORA_NAME if label == "qwen-0.5b-instruct" else label + "+lora"
     return label
+
+
+def prediction_directory(root, model_name, instruction_type, *, dataset, answer_format="letter",
+                         prompt="", num_examples_per_class=1, split="", use_adapter=False,
+                         allow_legacy=False):
+    """Directory containing this run's fold JSON files. Readers can opt into the older layout."""
+    model = prediction_label(model_name, use_adapter=use_adapter)
+    folder = "class_names" if answer_format == "class_name" else "abc"
+    model_dir = Path(root) / instruction_type / folder / model
+    dataset_dir = "emotions" if dataset == "emotion" else "ag_news"
+    prompt_dir = Path("by-prompt") / prompt if prompt else Path()
+    count_dir = f"examples-per-class-{num_examples_per_class}" if num_examples_per_class > 1 else ""
+    suffix = prompt_dir / count_dir / split
+    path = model_dir / dataset_dir / suffix
+
+    if allow_legacy:
+        pattern = f"{model}_{instruction_type}_*.json"
+        if not any(path.glob(pattern)):
+            if dataset == "emotion":
+                previous = model_dir / suffix
+                if any(previous.glob(pattern)):
+                    return previous
+            old_dataset_dir = "emotion" if dataset == "emotion" else ""
+            format_dir = "class_name" if answer_format == "class_name" else ""
+            legacy = Path(root) / old_dataset_dir / prompt_dir / format_dir / count_dir / split
+            if any(legacy.glob(pattern)):
+                return legacy
+    return path
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Print the output directory for a Part 3 prediction job")
+    parser.add_argument("model_name")
+    parser.add_argument("instruction_type", choices=("0-shot", "few-shot"))
+    parser.add_argument("--dataset", choices=("emotion", "ag_news"), required=True)
+    parser.add_argument("--answer_format", choices=("letter", "class_name"), default="letter")
+    parser.add_argument("--prompt", default="")
+    parser.add_argument("--num_examples_per_class", type=int, default=1)
+    parser.add_argument("--split", choices=("ood", "paraphrases"), default="")
+    parser.add_argument("--use_adapter", action="store_true")
+    print(prediction_directory("part3/predictions", **vars(parser.parse_args())))

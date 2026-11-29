@@ -66,7 +66,6 @@ if [[ "${EMOTIONS}" == true ]]; then
   DATASET="emotion"
   UTILS_DIR="part3/utils2"
   DATA_DIR="part3/data/emotion"
-  PRED_DIR="part3/predictions/emotion"
   LORA_OUTPUT_DIR="part3/lora-models/emotion"   # where fine-tuning saves adapters
   ADAPTER_PATH="${LORA_OUTPUT_DIR}"              # where ft generation loads them from
   # Extra arguments only utils2 understands (label ids 0..5 in this order)
@@ -76,7 +75,6 @@ else
   DATASET="ag_news"
   UTILS_DIR="part3/utils"
   DATA_DIR="part3/data"
-  PRED_DIR="part3/predictions"
   LORA_OUTPUT_DIR="part3/lora-models"
   ADAPTER_PATH="/projects/0/gusr0466/eilia/lora-models"  # course-provided AG News adapters
   # utils2 also provides the AG News task defaults and accepts arbitrary model IDs.
@@ -105,16 +103,12 @@ if [[ "$ANSWER_FORMAT" == class_name ]]; then
   variant="${variant}/class_name"
 fi
 
-PRED_DIR="${PRED_DIR}${variant}"
 LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}${variant}"
 INSTRUCTION_TYPE=0-shot
 if [[ "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
   INSTRUCTION_TYPE=few-shot
   TASK_ARGS+=(--num_examples_per_class "$NUM_EXAMPLES_PER_CLASS")
   LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
-  if [[ "$NUM_EXAMPLES_PER_CLASS" != 1 ]]; then
-    PRED_DIR="${PRED_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
-  fi
 fi
 # A customized training run and its evaluation use the same adapter directory.
 if [[ -n "$variant" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
@@ -125,4 +119,10 @@ ADAPTER_PATH="${requested_adapter_path:-$ADAPTER_PATH}"
 if [[ ! -d "${UTILS_DIR}" ]]; then
   echo "${UTILS_DIR} not found: submit the job from the repository root"; exit 1
 fi
-echo "Dataset: ${DATASET} | utils: ${UTILS_DIR} | data: ${DATA_DIR} | predictions: ${PRED_DIR}"
+prediction_directory() {
+  python3 part3/utils2/model_names.py "$MODEL_NAME" "$INSTRUCTION_TYPE" \
+    --dataset "$DATASET" --answer_format "$ANSWER_FORMAT" --prompt "$PROMPT_KEY" \
+    --num_examples_per_class "$NUM_EXAMPLES_PER_CLASS" "$@"
+}
+
+echo "Dataset: ${DATASET} | utils: ${UTILS_DIR} | data: ${DATA_DIR}"

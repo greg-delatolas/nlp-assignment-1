@@ -24,7 +24,7 @@ if [[ "$CLASSIFICATION_FLAGS" == true || "$UTILS_DIR" == part3/utils2 || -n "${I
 fi
 
 INPUT_PARAPHRASED_PATH="${INPUT_PARAPHRASED_PATH:-${DATA_DIR}/paraphrases/DipperParaphraser/${FOLD}/paraphrases_for_generation.pkl}"
-OUTPUT_PARAPHRASED_PATH="${PRED_DIR}/paraphrases"
+OUTPUT_PARAPHRASED_PATH=$(prediction_directory --split paraphrases) || exit 1
 
 echo "Executing python script"
 # Generating the in-distribution paraphrased predictions

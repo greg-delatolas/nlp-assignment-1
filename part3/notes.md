@@ -60,7 +60,7 @@ Once the job finishes, evaluate its predictions from a Python session started in
 from part3.utils2.eval_analysis_utils import evaluate_predictions
 
 scores = evaluate_predictions(
-    output_path="part3/predictions/emotion/by-prompt/prompt1/class_name",
+    output_path="part3/predictions/0-shot/class_names/qwen-0.5b-instruct/emotions/by-prompt/prompt1",
     model_name="qwen-0.5b-instruct",
     instruction_type="0-shot",
     labels=list(range(6)),
@@ -94,16 +94,18 @@ sbatch part3/generate-few-shot-ood.sh --emotions --num_examples_per_class 2
 
 ### Finding and comparing prediction files
 
-The job log prints `Saved predictions to ...` with the full output location for each fold. Each run writes one JSON file per evaluated fold. For example, these are paths relative to `part3/predictions/emotion/` for Qwen, fold 0, and `--prompt prompt2`.
+Prediction jobs save one JSON file per fold under `part3/predictions/<0-shot or few-shot>/<abc or class_names>/<model>/<dataset>/`. The job log prints the exact file path. These are the output directories for zero-shot emotion classification with the default prompt.
 
-| Run | Prediction file |
-| --- | --- |
-| Zero-shot, letters | `by-prompt/prompt2/qwen-0.5b-instruct_0-shot_0.json` |
-| Zero-shot, class names | `by-prompt/prompt2/class_name/qwen-0.5b-instruct_0-shot_0.json` |
-| One example per class, class names | `by-prompt/prompt2/class_name/qwen-0.5b-instruct_few-shot_0.json` |
-| Two examples per class, class names | `by-prompt/prompt2/class_name/examples-per-class-2/qwen-0.5b-instruct_few-shot_0.json` |
+| Model | Letter answers | Class-name answers |
+| --- | --- | --- |
+| `qwen-0.5b-instruct` | `0-shot/abc/qwen-0.5b-instruct/emotions/` | `0-shot/class_names/qwen-0.5b-instruct/emotions/` |
+| `Qwen/Qwen3-4B` | `0-shot/abc/Qwen%2FQwen3-4B/emotions/` | `0-shot/class_names/Qwen%2FQwen3-4B/emotions/` |
 
-AG News uses `part3/predictions/`. OOD and paraphrase evaluation add `ood/` and `paraphrases/`, respectively, just before the filename. Fine-tuned Qwen predictions use `qwen-0.5b-instruct-ft-lora` as the model label. Pass the directory containing the JSON files to `evaluate_predictions`.
+Paths in the table are relative to `part3/predictions/`. The fold filename still includes the model, shot mode, and fold number, e.g. `qwen-0.5b-instruct_0-shot_0.json`.
+
+The dataset folder is `emotions/` for `--emotions` and `ag_news/` for AG News. A named prompt adds `by-prompt/<key>/`, and counts above one add `examples-per-class-N/`. OOD and paraphrase evaluation add `ood/` and `paraphrases/` at the end. Fine-tuned models use their adapter label, e.g. `qwen-0.5b-instruct-ft-lora/`.
+
+For example, an OOD emotion run with Qwen, `prompt2`, class names, and two examples per class writes to `part3/predictions/few-shot/class_names/qwen-0.5b-instruct/emotions/by-prompt/prompt2/examples-per-class-2/ood/`. Pass the directory containing the fold files to `evaluate_predictions`.
 
 Runs that resolve to the same path overwrite the previous JSON for that fold. Use a new prompt key if you edit a template and want to keep both versions. A different script name alone does not create a separate result if both scripts evaluate the same data with the same effective settings. An `ADAPTER_PATH` or `INPUT_PARAPHRASED_PATH` override also reuses the output location for those settings.
 
@@ -134,3 +136,12 @@ The `sbatch.sh` helper forwards its arguments to both the few-shot generation jo
 ```bash
 bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
 ```
+
+
+
+
+
+sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name 
+sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct 
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name 
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B

@@ -18,7 +18,7 @@ source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_conf
 #Change the directories to correspond to the ones you have saved the project and data
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_ID_PATH="${DATA_DIR}/cross_validation_sets.pkl"
-OUTPUT_ID_PATH="${PRED_DIR}"
+OUTPUT_ID_PATH=$(prediction_directory) || exit 1
 
 echo "Executing python script"
 #Generating the in-distribution predictions

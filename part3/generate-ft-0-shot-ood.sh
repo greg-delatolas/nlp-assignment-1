@@ -19,7 +19,7 @@ source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_conf
 FOLD=0
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct-ft-lora}"
 INPUT_OOD_PATH="${DATA_DIR}/ood_set.pkl"
-OUTPUT_OOD_PATH="${PRED_DIR}/ood"
+OUTPUT_OOD_PATH=$(prediction_directory --split ood --use_adapter) || exit 1
 
 echo "Executing python script"
 
