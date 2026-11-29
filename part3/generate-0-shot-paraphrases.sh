@@ -12,18 +12,19 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Usage from part3: sbatch generate-0-shot-paraphrases.sh [--emotions] [--model_name MODEL]
+source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
-INSTRUCTION_TYPE="0-shot"
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 FOLD=0
+if [[ "$CLASSIFICATION_FLAGS" == true || "$UTILS_DIR" == part3/utils2 || -n "${INPUT_PARAPHRASED_PATH:-}" ]]; then
+  UTILS_DIR=part3/utils2
+  TASK_ARGS+=(--paraphrase_training_path "${DATA_DIR}/cross_validation_sets.pkl")
+fi
+
 INPUT_PARAPHRASED_PATH="${INPUT_PARAPHRASED_PATH:-${DATA_DIR}/paraphrases/DipperParaphraser/${FOLD}/paraphrases_for_generation.pkl}"
 OUTPUT_PARAPHRASED_PATH="${PRED_DIR}/paraphrases"
-
-echo "Activating environment"
-source /home/scur0726/nlp1/nlp-assignment-1/.venv/bin/activate
 
 echo "Executing python script"
 # Generating the in-distribution paraphrased predictions
@@ -33,6 +34,6 @@ python3 ${UTILS_DIR}/generate.py \
   --fold "${FOLD}" \
   --input_path "${INPUT_PARAPHRASED_PATH}" \
   --output_path "${OUTPUT_PARAPHRASED_PATH}" \
-  "${TASK_ARGS[@]}"
+  "${TASK_ARGS[@]}" || exit $?
 
 date '+[%H:%M:%S-%d/%m/%y]'

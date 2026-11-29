@@ -8,8 +8,11 @@
 # Create the datasets first with: python part3/create_datasets.py [--emotions]
 
 PROMPT_KEY=""
-NUM_EXAMPLES_PER_CLASS=1
+ANSWER_FORMAT=letter
+NUM_EXAMPLES_PER_CLASS="${DEFAULT_EXAMPLES_PER_CLASS:-0}"
+CLASSIFICATION_FLAGS=false
 EMOTIONS=false
+requested_adapter_path="${ADAPTER_PATH:-}"
 while (( $# )); do
   case "$1" in
     --emotions)
@@ -17,10 +20,7 @@ while (( $# )); do
       shift
       ;;
     --prompt)
-      if [[ "${ALLOW_PROMPT:-false}" != true ]]; then
-        echo "--prompt is supported by generate-0-shot.sh and generate-few-shot.sh" >&2
-        exit 1
-      fi
+      CLASSIFICATION_FLAGS=true
       if [[ -z "${2:-}" || "$2" == --* ]]; then
         echo "--prompt requires a key from part3/prompts.json" >&2
         exit 1
@@ -29,15 +29,20 @@ while (( $# )); do
       shift 2
       ;;
     --num_examples_per_class)
-      if [[ "${ALLOW_FEW_SHOT_COUNT:-false}" != true ]]; then
-        echo "--num_examples_per_class applies only to few-shot generation" >&2
-        exit 1
-      fi
-      if [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
-        echo "--num_examples_per_class requires a positive integer" >&2
+      CLASSIFICATION_FLAGS=true
+      if [[ ! "${2:-}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "--num_examples_per_class requires a nonnegative integer" >&2
         exit 1
       fi
       NUM_EXAMPLES_PER_CLASS="$2"
+      shift 2
+      ;;
+    --answer_format)
+      CLASSIFICATION_FLAGS=true
+      case "${2:-}" in
+        letter|class_name) ANSWER_FORMAT="$2" ;;
+        *) echo "--answer_format expects letter or class_name" >&2; exit 1 ;;
+      esac
       shift 2
       ;;
     --model_name)
@@ -51,6 +56,11 @@ while (( $# )); do
     *) echo "Unknown argument '$1'" >&2; exit 1 ;;
   esac
 done
+
+if [[ "${PARAPHRASE_ONLY:-false}" == true && "$CLASSIFICATION_FLAGS" == true ]]; then
+  echo "Pass classification options to generate-0-shot-paraphrases.sh after paraphrase.sh creates the texts." >&2
+  exit 1
+fi
 
 if [[ "${EMOTIONS}" == true ]]; then
   DATASET="emotion"
@@ -79,16 +89,38 @@ else
   TASK_ARGS=()
 fi
 
+if [[ "$ANSWER_FORMAT" == class_name ]]; then
+  UTILS_DIR="part3/utils2"
+  TASK_ARGS+=(--answer_format class_name)
+fi
+
+variant=""
 if [[ -n "$PROMPT_KEY" ]]; then
   instruction=$(python3 part3/utils2/prompt_catalog.py "$PROMPT_KEY" "${TASK_ARGS[@]}") || exit 1
   TASK_ARGS+=(--instruction "$instruction")
-  PRED_DIR="${PRED_DIR}/by-prompt/${PROMPT_KEY}"
+  variant="/by-prompt/${PROMPT_KEY}"
 fi
 
-if [[ "$NUM_EXAMPLES_PER_CLASS" != 1 ]]; then
-  TASK_ARGS+=(--num_examples_per_class "$NUM_EXAMPLES_PER_CLASS")
-  PRED_DIR="${PRED_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
+if [[ "$ANSWER_FORMAT" == class_name ]]; then
+  variant="${variant}/class_name"
 fi
+
+PRED_DIR="${PRED_DIR}${variant}"
+LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}${variant}"
+INSTRUCTION_TYPE=0-shot
+if [[ "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
+  INSTRUCTION_TYPE=few-shot
+  TASK_ARGS+=(--num_examples_per_class "$NUM_EXAMPLES_PER_CLASS")
+  LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
+  if [[ "$NUM_EXAMPLES_PER_CLASS" != 1 ]]; then
+    PRED_DIR="${PRED_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
+  fi
+fi
+# A customized training run and its evaluation use the same adapter directory.
+if [[ -n "$variant" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
+  ADAPTER_PATH="$LORA_OUTPUT_DIR"
+fi
+ADAPTER_PATH="${requested_adapter_path:-$ADAPTER_PATH}"
 
 if [[ ! -d "${UTILS_DIR}" ]]; then
   echo "${UTILS_DIR} not found: submit the job from the repository root"; exit 1

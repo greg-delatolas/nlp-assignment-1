@@ -12,17 +12,16 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Usage from part3: sbatch fine-tuning.sh [--emotions] [--model_name MODEL]
+source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
-FOLD=0
+# The configurable trainer accepts the same instruction and answers as generation.
+if [[ -n "$PROMPT_KEY" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
+  UTILS_DIR=part3/utils2
+fi
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_PATH="${DATA_DIR}/cross_validation_sets.pkl"
 OUTPUT_DIR="${LORA_OUTPUT_DIR}"
-
-echo "Activating environment"
-#Add the path to the virtual environment you have created
-source /home/scur0726/nlp1/nlp-assignment-1/.venv/bin/activate
 
 echo "Starting fine-tuning"
 python3 ${UTILS_DIR}/fine_tuning.py \
@@ -32,6 +31,6 @@ python3 ${UTILS_DIR}/fine_tuning.py \
   --use_bf16 \
   --per_device_train_batch_size 64 \
   --per_device_eval_batch_size 64 \
-  "${TASK_ARGS[@]}"
+  "${TASK_ARGS[@]}" || exit $?
 
 date '+[%H:%M:%S-%d/%m/%y]'

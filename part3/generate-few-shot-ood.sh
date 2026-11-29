@@ -12,19 +12,14 @@ date '+[%H:%M:%S-%d/%m/%y]'
 PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
-# Usage from part3: sbatch generate-few-shot-ood.sh [--emotions] [--model_name MODEL] [--num_examples_per_class N]
-ALLOW_FEW_SHOT_COUNT=true
+source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
+DEFAULT_EXAMPLES_PER_CLASS=1
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
-INSTRUCTION_TYPE="few-shot"
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_OOD_PATH="${DATA_DIR}/ood_set.pkl"
 OUTPUT_OOD_PATH="${PRED_DIR}/ood"
-
-echo "Activating environment"
-#Add the path to the virtual environment you have created
-source /home/scur0726/nlp1/nlp-assignment-1/.venv/bin/activate
 
 echo "Executing python script"
 # In order to generate the out-of-distribution predictions

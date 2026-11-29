@@ -167,7 +167,12 @@ class Generation:
             grouped.append(generated_strings[start : start + num_return_sequences])
         return generated_tokens, grouped
 
-def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CLASS_NAMES) -> int:
+def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CLASS_NAMES,
+                           answer_format: str = "letter") -> int:
+    if answer_format == "class_name":
+        answer = generated_string.strip().removesuffix(".").strip().strip("\"'").strip().casefold()
+        return next((i for i, name in enumerate(class_names) if answer == name.casefold()), -1)
+
     letters = class_letters(class_names)
     # First standalone option letter, e.g. "B", "(B)", "B) Sports"
     match = re.search(rf"\b([{letters[0]}-{letters[-1]}])\b", generated_string)
@@ -191,6 +196,7 @@ if __name__ == "__main__":
                         help="Hub ID, local checkpoint directory, or course alias for a decoder-only chat model")
     parser.add_argument("--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl")
     parser.add_argument("--output_path", type=str, default="/home/eilia/nlp1/part3/predictions")
+    parser.add_argument("--paraphrase_training_path", help="Original CV folds for evaluating flat paraphrase pairs")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--adapter_path", help="Fine-tuning output directory containing the per-fold adapters")
     parser.add_argument("--num_examples_per_class", type=int, default=1)
@@ -199,6 +205,7 @@ if __name__ == "__main__":
     parser.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
     parser.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
     parser.add_argument("--instruction", help="Full system instruction, before any few-shot examples")
+    parser.add_argument("--answer_format", choices=("letter", "class_name"), default="letter")
     args = parser.parse_args()
     if args.model_name == LEGACY_LORA_NAME and args.adapter_path is None:
         parser.error(f"--adapter_path is required for {LEGACY_LORA_NAME}")
@@ -207,17 +214,33 @@ if __name__ == "__main__":
     with open(args.input_path, "rb") as f:
         sets = pickle.load(f)
     
+    # Paraphrase pickles contain flat (text, label) pairs. CV pickles contain fold dictionaries.
+    if args.paraphrase_training_path or not sets or not isinstance(sets[0], dict):
+        fold = args.fold if args.fold is not None else int(Path(args.input_path).parent.name)
+        data = {"validation": sets}
+        if args.instruction_type == "few-shot":
+            if not args.paraphrase_training_path:
+                parser.error("Few-shot paraphrase evaluation requires --paraphrase_training_path")
+            with open(args.paraphrase_training_path, "rb") as f:
+                data["training"] = pickle.load(f)[0][fold]["training"]
+        folds = {fold: data}
+    else:
+        folds = sets[0]
+
     base_label = model_label(args.model_name)
     output_label = prediction_label(args.model_name, use_adapter=args.adapter_path is not None)
 
-    instruction = args.instruction or build_instruction(args.class_names, args.task_description)
+    instruction = args.instruction or build_instruction(
+        args.class_names, args.task_description, answer_format=args.answer_format
+    )
     if args.instruction_type == "few-shot":
         # Support direct execution from either utils directory.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from few_shot import build_fold_instructions
 
+        answers = args.class_names if args.answer_format == "class_name" else class_letters(args.class_names)
         examples_folds = build_fold_instructions(
-            sets[0], instruction, class_letters(args.class_names), args.num_examples_per_class, args.seed
+            folds, instruction, answers, args.num_examples_per_class, args.seed
         )
         print(examples_folds)
 
@@ -243,7 +266,7 @@ if __name__ == "__main__":
                 save_data_dict[fold][idx] = {
                     "sentence": sentence,
                     "generated_string": generated_string,
-                    "predicted_label": parse_generated_string(generated_string, args.class_names),
+                    "predicted_label": parse_generated_string(generated_string, args.class_names, args.answer_format),
                     "label": label,
                 }
 
@@ -273,13 +296,15 @@ if __name__ == "__main__":
                 for i, generated_string in zip(batch_idxs, generated_strings):
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_generated_string(
-                        generated_string, args.class_names
+                        generated_string, args.class_names, args.answer_format
                     )
         
         #Save the predictions for fold
-        with open(os.path.join(args.output_path, f"{output_label}_{args.instruction_type}_{fold}.json"), "w") as f:
+        output_file = os.path.join(args.output_path, f"{output_label}_{args.instruction_type}_{fold}.json")
+        with open(output_file, "w") as f:
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
+        print(f"Saved predictions to {output_file}")
 
     predictions = {}
 
@@ -297,57 +322,16 @@ if __name__ == "__main__":
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    if "paraphrases" in args.input_path:
-        #For the purposes of the paraphrasing analysis experiment
-        fold = args.input_path.split("/")[-2]
-        
-        # Initialize generation (use fold from input path, same as predictions key)
-        gen = Generation(
-            args.model_name, device=args.device, adapter_path=resolve_adapter_path(fold)
-        )
-
-        if args.instruction_type == "few-shot":
-            instruction = examples_folds[fold]
-        else:
-            instruction = instruction
-        generate_predictions(gen, sets, predictions, fold, instruction, seed=args.seed, batch_size=args.batch_size)
-    else:
-        if args.fold is None:
-            # pickle layout: [ {fold: {"training": ..., "validation": ...}, ...} ]
-            gen = None
-            for fold, data in tqdm(sets[0].items()):
-                # FT LoRA: one adapter per fold. Base model: load once and reuse.
-                if gen is None or args.adapter_path is not None:
-                    free_generation(gen)
-                    gen = Generation(
-                        args.model_name,
-                        device=args.device,
-                        adapter_path=resolve_adapter_path(fold),
-                    )
-
-                if args.instruction_type == "few-shot":
-                    fold_instruction = examples_folds[fold]
-                else:
-                    fold_instruction = instruction
-                generate_predictions(
-                    gen, data["validation"], predictions, fold, fold_instruction,
-                    seed=args.seed, batch_size=args.batch_size,
-                )
+    if args.fold is not None:
+        folds = {args.fold: folds[args.fold]}
+    gen = None
+    for fold, data in tqdm(folds.items()):
+        if gen is None or args.adapter_path is not None:
             free_generation(gen)
-        else:
-            if args.instruction_type == "few-shot":
-                instruction = examples_folds[args.fold]
-            else:
-                instruction = instruction
-            
-            # Initialize generation
-            gen = Generation(
-                args.model_name,
-                device=args.device,
-                adapter_path=resolve_adapter_path(args.fold),
-            )
-
-            generate_predictions(
-                gen, sets[0][args.fold]["validation"], predictions, args.fold, instruction,
-                seed=args.seed, batch_size=args.batch_size,
-            )
+            gen = Generation(args.model_name, device=args.device, adapter_path=resolve_adapter_path(fold))
+        fold_instruction = examples_folds[fold] if args.instruction_type == "few-shot" else instruction
+        generate_predictions(
+            gen, data["validation"], predictions, fold, fold_instruction,
+            seed=args.seed, batch_size=args.batch_size,
+        )
+    free_generation(gen)

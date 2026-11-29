@@ -275,9 +275,11 @@ if __name__ == "__main__":
                     )
         
         #Save the predictions for fold
-        with open(os.path.join(args.output_path, f"{args.model_name}_{args.instruction_type}_{fold}.json"), "w") as f:
+        output_file = os.path.join(args.output_path, f"{args.model_name}_{args.instruction_type}_{fold}.json")
+        with open(output_file, "w") as f:
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
+        print(f"Saved predictions to {output_file}")
 
     predictions = {}
 

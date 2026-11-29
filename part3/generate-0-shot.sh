@@ -13,13 +13,9 @@ PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
-
-# Usage from part3: sbatch generate-0-shot.sh [--emotions] [--model_name MODEL] [--prompt KEY]
-ALLOW_PROMPT=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
-INSTRUCTION_TYPE="0-shot"
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_ID_PATH="${DATA_DIR}/cross_validation_sets.pkl"
 OUTPUT_ID_PATH="${PRED_DIR}"

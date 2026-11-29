@@ -3,6 +3,8 @@ import random
 import pickle
 import os
 import json
+import sys
+from pathlib import Path
 
 from datasets import Dataset
 import torch
@@ -11,20 +13,34 @@ from peft import LoraConfig, get_peft_model
 from trl import SFTConfig, SFTTrainer
 
 if __package__:
-    from .generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
+    from .prompt_catalog import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
     from .model_names import model_label, model_source
 else:
-    from generate import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
+    from prompt_catalog import build_instruction, class_letters, DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION
     from model_names import model_label, model_source
+
+# Direct script execution places utils2, rather than part3, on the import path.
+if __package__ and "." in __package__:
+    from ..few_shot import sample_examples, format_examples, text_key
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from few_shot import sample_examples, format_examples, text_key
+
 
 class FineTuning:
     def __init__(self, device: str, model_name: str, use_bf16: bool,
-                 class_names: list = DEFAULT_CLASS_NAMES, task_description: str = DEFAULT_TASK_DESCRIPTION):
+                 class_names: list = DEFAULT_CLASS_NAMES, task_description: str = DEFAULT_TASK_DESCRIPTION,
+                 instruction=None, answer_format="letter", num_examples_per_class=0, seed=0):
         self.device = device
         self.model_name = model_name
         self.use_bf16 = use_bf16
         self.class_names = class_names
-        self.task_description = task_description
+        self.answers = class_names if answer_format == "class_name" else class_letters(class_names)
+        self.instruction = instruction or build_instruction(class_names, task_description, answer_format=answer_format)
+        self.answer_format = answer_format
+        self.num_examples_per_class = num_examples_per_class
+        self.seed = seed
+        self.custom_context = bool(instruction or num_examples_per_class)
 
         self._load_tokenizer_and_model()
     
@@ -83,16 +99,10 @@ class FineTuning:
         self.model.to(self.device)
         self.model.print_trainable_parameters()
 
-    def _create_text_from_example(self, example):
-        # Same instruction as generate.py so train and inference prompts match
-        instruction = build_instruction(self.class_names, self.task_description)
-
-        # label id i -> letter chr(ord("A") + i)
-        map_label_to_topic = class_letters(self.class_names)
-        topic = map_label_to_topic[example[1]]
-
+    def _create_text_from_example(self, example, instruction=None):
+        topic = self.answers[example[1]]
         instance = f"Input: {example[0]}\nAnswer:"
-        datapoint = [{"role": "system", "content": f"{instruction}"},
+        datapoint = [{"role": "system", "content": instruction or self.instruction},
                     {"role": "user", "content": instance},
                     {"role": "assistant", "content": topic}]
         
@@ -110,14 +120,40 @@ class FineTuning:
     
     def _tokenize(self, example):
         # Tokenize without padding; DataCollatorForLanguageModeling pads dynamically per batch
+        if self.custom_context:
+            tokens = self.tokenizer(example["text"], truncation=False, padding=False)
+            if any(len(row) > self.context_limit for row in tokens["input_ids"]):
+                raise ValueError(f"Training prompt exceeds the model context ({self.context_limit} tokens). "
+                                 "Shorten the prompt or use fewer examples per class.")
+            return tokens
         return self.tokenizer(example["text"], truncation=True, max_length=256, padding=False)
 
     def train(self, training_set: list[dict], validation_set: list[dict], fold: int, output_dir: str):
-        self._prepare_peft_model()
+        instruction = self.instruction
+        if self.num_examples_per_class:
+            # Reserve the demonstrations as context and keep validation targets out of the pool.
+            validation_keys = {text_key(text) for text, _ in validation_set}
+            pool = [(text, label) for text, label in training_set if text_key(text) not in validation_keys]
+            demos = sample_examples(pool, self.answers, self.num_examples_per_class, random.Random(self.seed), fold)
+            instruction = format_examples(instruction, self.answers, demos)
+            reserved = {text_key(text) for group in demos for text in group}
+            training_set = [(text, label) for text, label in training_set if text_key(text) not in reserved]
+            if not training_set:
+                raise ValueError(f"Fold {fold}: no training targets remain after reserving the demonstrations.")
 
-        # Create the training and validation prompts
-        training_set = [self._create_text_from_example(x) for x in training_set]
-        validation_set = [self._create_text_from_example(x) for x in validation_set]
+        if self.custom_context:
+            config = getattr(self.model.config, "text_config", self.model.config)
+            self.context_limit = min(self.tokenizer.model_max_length,
+                                     getattr(config, "max_position_embeddings", self.tokenizer.model_max_length))
+            # TRL renamed max_seq_length to max_length. Keep the entire chat, including its answer.
+            if hasattr(self.training_args, "max_length"):
+                self.training_args.max_length = self.context_limit
+            else:
+                self.training_args.max_seq_length = self.context_limit
+
+        self._prepare_peft_model()
+        training_set = [self._create_text_from_example(x, instruction) for x in training_set]
+        validation_set = [self._create_text_from_example(x, instruction) for x in validation_set]
 
         training_set = {"messages": training_set}
         validation_set = {"messages": validation_set}
@@ -160,6 +196,9 @@ class FineTuning:
         meta_data["model_name"] = self.model_name
         meta_data["fold"] = fold
         meta_data["class_names"] = self.class_names
+        meta_data["instruction"] = instruction
+        meta_data["answer_format"] = self.answer_format
+        meta_data["num_examples_per_class"] = self.num_examples_per_class
 
         with open(f"{fold_dir}/meta_data.json", "w") as f:
             json.dump(meta_data, f, indent=2, default=str)
@@ -198,7 +237,12 @@ if __name__ == "__main__":
     # Class names in label-id order (id 0 -> first name). Default: AG News.
     args.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
     args.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
+    args.add_argument("--instruction", help="System instruction before any demonstrations")
+    args.add_argument("--answer_format", choices=("letter", "class_name"), default="letter")
+    args.add_argument("--num_examples_per_class", type=int, default=0)
     args = args.parse_args()
+    if args.num_examples_per_class < 0:
+        raise ValueError("--num_examples_per_class must be nonnegative")
 
     random.seed(args.seed)
 
@@ -206,7 +250,9 @@ if __name__ == "__main__":
     os.makedirs(args.output_dir, exist_ok=True)
     
     ft = FineTuning(device=args.device, model_name=args.model_name, use_bf16=args.use_bf16,
-                    class_names=args.class_names, task_description=args.task_description)
+                    class_names=args.class_names, task_description=args.task_description,
+                    instruction=args.instruction, answer_format=args.answer_format,
+                    num_examples_per_class=args.num_examples_per_class, seed=args.seed)
 
     ft.load_lora_config(r=args.r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=args.target_modules, bias=args.bias, task_type=args.task_type)
     ft.load_training_arguments(output_dir=args.output_dir, num_train_epochs=args.num_train_epochs, per_device_train_batch_size=args.per_device_train_batch_size, per_device_eval_batch_size=args.per_device_eval_batch_size, learning_rate=args.learning_rate, logging_steps=args.logging_steps, save_strategy=args.save_strategy, report_to=args.report_to, eval_steps=args.eval_steps, eval_strategy=args.eval_strategy, save_steps=args.save_steps)
