@@ -56,8 +56,11 @@ class Generation:
             {"role": "system", "content": instruction},
             {"role": "user", "content": f"Input: {question}\nAnswer:"},
         ]
+        # enable_thinking=False makes hybrid reasoning models (e.g. Qwen/Qwen3-4B) answer directly
+        # instead of starting with a <think> block; templates without that switch ignore it.
         t = self.tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=True, return_dict=False
+            messages, add_generation_prompt=True, tokenize=True, return_dict=False,
+            enable_thinking=False,
         )
         if isinstance(t, torch.Tensor):
             t = t.tolist()
@@ -170,8 +173,12 @@ class Generation:
 
 def parse_generated_string(generated_string: str, class_names: list = DEFAULT_CLASS_NAMES,
                            answer_format: str = "letter") -> int:
+    # Drop any reasoning block; an unclosed one (cut off by max_new_tokens) leaves nothing to parse,
+    # so stray capitals inside the reasoning are never mistaken for an option letter.
+    generated_string = re.sub(r"<think>.*?(</think>|$)", "", generated_string, flags=re.S)
     if answer_format == "class_name":
-        answer = generated_string.strip().removesuffix(".").strip().strip("\"'").strip().casefold()
+        # Also strip markdown emphasis/code marks: Gemma often answers "**Joy**"
+        answer = generated_string.strip().strip("*_`").strip().removesuffix(".").strip().strip("\"'*_`").strip().casefold()
         return next((i for i, name in enumerate(class_names) if answer == name.casefold()), -1)
 
     letters = class_letters(class_names)
@@ -196,7 +203,7 @@ def answer_token_budget(tokenizer, answers: list, margin: int = 2) -> int:
     variants = []
     for a in answers:
         for v in (a, a.lower(), a.capitalize(), a.upper()):
-            variants += [v, f" {v}", f"({v})", f"{v}."]
+            variants += [v, f" {v}", f"({v})", f"{v}.", f"**{v}**"]
     longest = max(len(tokenizer(v, add_special_tokens=False)["input_ids"]) for v in variants)
     return max(4, longest + margin)
 

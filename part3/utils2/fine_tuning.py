@@ -59,7 +59,13 @@ class FineTuning:
       
     def load_lora_config(self, r: int, lora_alpha: int, lora_dropout: float, target_modules: list[str], bias: str, task_type: str):
         # Configure LoRA parameters
-        if target_modules is None and self.model.config.model_type in {"llama", "qwen2"}:
+        model_type = self.model.config.model_type
+        if target_modules is None and model_type == "gemma3":
+            # Multimodal Gemma 3 (4b/12b/27b): adapt only the language model's attention,
+            # not the vision tower (which also has q/k/v_proj layers). PEFT treats a str as a regex.
+            target_modules = r".*language_model.*\.(q_proj|k_proj|v_proj|o_proj)"
+        elif target_modules is None and model_type in {"llama", "qwen2", "qwen3", "gemma", "gemma2", "gemma3_text"}:
+            # Same attention projections for every family, so LoRA runs are comparable across models
             target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
         self.lora_config = LoraConfig(
             r=r,
@@ -115,6 +121,7 @@ class FineTuning:
                 example["messages"],
                 tokenize=False,
                 add_generation_prompt=False,
+                enable_thinking=False,  # match generate.py for hybrid reasoning models (Qwen3)
             )
         }
     
