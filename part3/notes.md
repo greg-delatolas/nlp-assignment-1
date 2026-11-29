@@ -140,8 +140,16 @@ bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --nu
 
 
 
-
+### Answer format
 sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name 
 sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct 
 sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name 
 sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B
+
+
+
+### Different prompts
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt2
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt3
+sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt4

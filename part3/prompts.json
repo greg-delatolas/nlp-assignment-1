@@ -1,4 +1,7 @@
 {
   "prompt1": "{task_description}\nThe options are: {options}.\nJust respond with the {answer_type} of the category{answer_hint}.",
-  "prompt2": "{task_description}\nRead the entire input and choose the category that best captures its main point.\n{options}\nAnswer with one {answer_type}{answer_hint}."
+  "prompt2": "{task_description}\nRead the entire input and choose the category that best captures its main point.\n{options}\nAnswer with one {answer_type}{answer_hint}.",
+  "prompt3": "Read the entire input and choose the category that best captures its main point.\n{options}\nAnswer with one {answer_type}{answer_hint}.",
+  "prompt4": "{task_description}\nRead the entire input and choose the category that best captures its main point.\n{options}\nAnswer with one {answer_type}{answer_hint}.\n{task_description}\nRead the entire input and choose the category that best captures its main point.\n{options}\nAnswer with one {answer_type}{answer_hint}."
+
 }

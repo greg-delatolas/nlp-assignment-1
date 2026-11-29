@@ -6,6 +6,7 @@
 *.pyc
 *.DS_Store
 *.out
+*.png
 
 # local experiment outputs (models, tables, figures, caches, optuna study)
 results/
