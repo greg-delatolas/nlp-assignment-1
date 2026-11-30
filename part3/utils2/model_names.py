@@ -42,7 +42,7 @@ def prediction_label(model_name, *, use_adapter=False):
 
 def prediction_directory(root, model_name, instruction_type, *, dataset, answer_format="letter",
                          prompt="", num_examples_per_class=1, split="", use_adapter=False,
-                         allow_legacy=False):
+                         allow_legacy=False, temperature=None):
     """Directory containing this run's fold JSON files. Readers can opt into the older layout."""
     model = prediction_label(model_name, use_adapter=use_adapter)
     folder = "class_names" if answer_format == "class_name" else "abc"
@@ -50,10 +50,13 @@ def prediction_directory(root, model_name, instruction_type, *, dataset, answer_
     dataset_dir = "emotions" if dataset == "emotion" else "ag_news"
     prompt_dir = Path("by-prompt") / prompt if prompt else Path()
     count_dir = f"examples-per-class-{num_examples_per_class}" if num_examples_per_class > 1 else ""
-    suffix = prompt_dir / count_dir / split
+    # Greedy runs (no temperature) have no extra folder. ":g" makes 1 and 1.0 share one folder.
+    temperature_dir = f"temperature-{float(temperature):g}" if temperature is not None else ""
+    suffix = prompt_dir / count_dir / temperature_dir / split
     path = model_dir / dataset_dir / suffix
 
-    if allow_legacy:
+    # The older layouts only ever held greedy runs
+    if allow_legacy and temperature is None:
         pattern = f"{model}_{instruction_type}_*.json"
         if not any(path.glob(pattern)):
             if dataset == "emotion":
@@ -80,4 +83,5 @@ if __name__ == "__main__":
     parser.add_argument("--num_examples_per_class", type=int, default=1)
     parser.add_argument("--split", choices=("ood", "paraphrases"), default="")
     parser.add_argument("--use_adapter", action="store_true")
+    parser.add_argument("--temperature", type=float)
     print(prediction_directory("part3/predictions", **vars(parser.parse_args())))

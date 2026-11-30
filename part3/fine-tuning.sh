@@ -13,6 +13,7 @@ PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
+TRAINING_ONLY=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 # The configurable trainer accepts the same instruction and answers as generation.

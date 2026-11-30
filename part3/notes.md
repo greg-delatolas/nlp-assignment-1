@@ -43,6 +43,7 @@ All classification jobs and `fine-tuning.sh` accept the same options.
 | `--prompt KEY` | Load a template such as `prompt1` or `prompt2` from [prompts.json](prompts.json). |
 | `--answer_format letter\|class_name` | Choose the answer used for demonstrations, training targets, and scoring. The default is `letter`. |
 | `--num_examples_per_class N` | Use `0` for zero-shot or a positive number for distinct demonstrations per class. The two `generate-few-shot*` scripts default to `1`. Other classifiers and fine-tuning default to `0`. |
+| `--temperature T` | Sample answers at temperature `T` (a positive number). Omit it for greedy decoding. Fine-tuning accepts the flag but ignores it. `paraphrase.sh` rejects it, as it does the other classification options. |
 
 ### Zero-shot emotion classification
 
@@ -103,7 +104,7 @@ Prediction jobs save one JSON file per fold under `part3/predictions/<0-shot or 
 
 Paths in the table are relative to `part3/predictions/`. The fold filename still includes the model, shot mode, and fold number, e.g. `qwen-0.5b-instruct_0-shot_0.json`.
 
-The dataset folder is `emotions/` for `--emotions` and `ag_news/` for AG News. A named prompt adds `by-prompt/<key>/`, and counts above one add `examples-per-class-N/`. OOD and paraphrase evaluation add `ood/` and `paraphrases/` at the end. Fine-tuned models use their adapter label, e.g. `qwen-0.5b-instruct-ft-lora/`.
+The dataset folder is `emotions/` for `--emotions` and `ag_news/` for AG News. A named prompt adds `by-prompt/<key>/`, counts above one add `examples-per-class-N/`, and a temperature adds `temperature-T/`. OOD and paraphrase evaluation add `ood/` and `paraphrases/` at the end. Fine-tuned models use their adapter label, e.g. `qwen-0.5b-instruct-ft-lora/`.
 
 For example, an OOD emotion run with Qwen, `prompt2`, class names, and two examples per class writes to `part3/predictions/few-shot/class_names/qwen-0.5b-instruct/emotions/by-prompt/prompt2/examples-per-class-2/ood/`. Pass the directory containing the fold files to `evaluate_predictions`.
 
@@ -174,3 +175,41 @@ sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --
 sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 4
 
 sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 8
+
+
+### Temperature (0-shot, class names, prompt1)
+
+Greedy is the baseline. **Do not rerun it.** The notebook reads the saved 0-shot class-name results for each model from the `by-prompt/prompt1/` folder. If there are none, it uses the default-prompt folder, because the prompt text is the same.
+
+Each run below saves its results in `by-prompt/prompt1/temperature-T/`. Only the temperature changes: `top_p=1` and `top_k=0` turn those filters off, and the other model defaults are the same as for greedy. Each temperature is run once, with seed 0.
+
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.3
+
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.7
+
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.0
+
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.5
+
+
+#----
+
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 0.3
+
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 0.7
+
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 1.0
+
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 1.5
+
+
+#### Unparseable answers
+
+An unparseable answer is retried up to three times. Temperature runs retry at their own temperature. The saved greedy runs retried by sampling at temperature 1.0. Retries can hide the effect of temperature, so each prediction in the new JSON files stores both results:
+
+* `first_pass_label` is the first answer, before any retries (`-1` = unparseable). It shows the direct effect of temperature.
+* `predicted_label` is the final answer after retries. Use it to compare with greedy.
+
+The saved greedy files only have the final answer, so the notebook compares first-pass rates with temperature 0.3 instead. To see the counts in the job logs, run this from the directory where the jobs were submitted:
+
+grep -E "temperature .*batch size|unparseable" slurm-*.out

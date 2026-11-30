@@ -137,13 +137,17 @@ class Generation:
         questions: list,
         instruction: str,
         num_return_sequences: int = 1,
-        seed: int = 42,
+        seed: int | None = 42,
         temperature: float = 1.0,
         top_p: float = 1.0,
         max_new_tokens: int = None,
+        top_k: int | None = None,
     ):
-        torch.manual_seed(seed)
-        set_seed(seed)
+        # seed=None continues the current random stream, so batches do not reuse the same draws
+        if seed is not None:
+            set_seed(seed)
+        # top_k=None keeps the model's own default; 0 turns top-k filtering off
+        top_k_kw = {} if top_k is None else {"top_k": top_k}
 
         input_ids, attention_mask = self._batch_inputs(questions, instruction)
         with torch.inference_mode():
@@ -154,6 +158,7 @@ class Generation:
                 temperature=temperature,
                 top_p=top_p,
                 num_return_sequences=num_return_sequences,
+                **top_k_kw,
                 **self._gen_kw(max_new_tokens),
             )
 
@@ -225,9 +230,11 @@ if __name__ == "__main__":
     parser.add_argument("--batch_size", type=int, default=64,
                         help="Starting batch size; halved automatically on CUDA out-of-memory")
     parser.add_argument("--max_new_tokens", type=int, default=None,
-                        help="Greedy-pass token budget. Default: just enough for the longest letter/class name")
+                        help="First-pass token budget. Default: just enough for the longest letter/class name")
     parser.add_argument("--retry_max_new_tokens", type=int, default=32,
                         help="Budget for the sampling retries of unparseable answers (rare, so it can be larger)")
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="Sample the answers (and any retries) at this temperature. Default: greedy first pass")
     # Class names in label-id order (id 0 -> first name). Default: AG News.
     parser.add_argument("--class_names", nargs="+", default=DEFAULT_CLASS_NAMES)
     parser.add_argument("--task_description", type=str, default=DEFAULT_TASK_DESCRIPTION)
@@ -236,6 +243,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.model_name == LEGACY_LORA_NAME and args.adapter_path is None:
         parser.error(f"--adapter_path is required for {LEGACY_LORA_NAME}")
+    if args.temperature is not None and not 0 < args.temperature < float("inf"):
+        parser.error("--temperature must be a positive number; omit it for greedy decoding")
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -309,38 +318,65 @@ if __name__ == "__main__":
         n = len(data)
         sentences = [s for s, _ in data]
         max_new_tokens = args.max_new_tokens or answer_token_budget(gen.tokenizer, answers)
-        print(f"fold {fold}: batch size {batch_state['size']}, max_new_tokens {max_new_tokens} "
+        decoding = "greedy" if args.temperature is None else f"temperature {args.temperature:g}"
+        print(f"fold {fold}: {decoding}, batch size {batch_state['size']}, max_new_tokens {max_new_tokens} "
               f"(retries: {args.retry_max_new_tokens})")
+        # Temperature runs seed once per fold and pass, not per batch (see generate_samples_batch)
+        fold_seed = seed + 1000 * int(fold)
 
-        # Pass 1: batched greedy decoding with a budget just large enough for the answer
-        greedy = run_in_batches(
-            sentences, range(n),
-            lambda batch: gen.generate_greedy_batch(batch, instruction, max_new_tokens=max_new_tokens),
-            desc=f"fold {fold} greedy",
-        )
+        def sample_at_temperature(batch, token_budget):
+            # top_p=1 and top_k=0 turn both filters off, so only the temperature changes
+            return gen.generate_samples_batch(
+                batch, instruction, seed=None, temperature=args.temperature,
+                top_p=1.0, top_k=0, max_new_tokens=token_budget,
+            )
+
+        # Pass 1: greedy or temperature sampling, with a budget just large enough for the answer
+        if args.temperature is None:
+            def first_pass_fn(batch):
+                return gen.generate_greedy_batch(batch, instruction, max_new_tokens=max_new_tokens)
+        else:
+            set_seed(fold_seed)
+
+            def first_pass_fn(batch):
+                return sample_at_temperature(batch, max_new_tokens)
+
+        first_pass = run_in_batches(sentences, range(n), first_pass_fn, desc=f"fold {fold} {decoding}")
         # Keep the original order: paraphrase analysis looks predictions up by index
-        save_data_dict[fold] = {
-            i: {
+        save_data_dict[fold] = {}
+        for i in range(n):
+            first_label = parse_generated_string(first_pass[i], args.class_names, args.answer_format)
+            save_data_dict[fold][i] = {
                 "sentence": sentences[i],
-                "generated_string": greedy[i],
-                "predicted_label": parse_generated_string(greedy[i], args.class_names, args.answer_format),
+                "generated_string": first_pass[i],
+                "predicted_label": first_label,
+                # Retries may replace the two fields above, but never these two
+                "first_pass_string": first_pass[i],
+                "first_pass_label": first_label,
                 "label": data[i][1],
             }
-            for i in range(n)
-        }
+        n_first_failed = sum(v["first_pass_label"] == -1 for v in save_data_dict[fold].values())
+        print(f"fold {fold}: {n_first_failed}/{n} predictions unparseable on the first pass")
 
         # Pass 2: batched sampling retries for invalid predictions
         for try_count in range(3):
             failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
+            retry_budget = max(args.retry_max_new_tokens, max_new_tokens)
+            if args.temperature is None:
+                def retry_fn(batch, retry_seed=seed + try_count, token_budget=retry_budget):
+                    return gen.generate_samples_batch(
+                        batch, instruction, seed=retry_seed, max_new_tokens=token_budget,
+                    )
+            else:
+                set_seed(fold_seed + try_count + 1)
+
+                def retry_fn(batch, token_budget=retry_budget):
+                    return sample_at_temperature(batch, token_budget)
+
             retried = run_in_batches(
-                sentences, failed_idxs,
-                lambda batch: gen.generate_samples_batch(
-                    batch, instruction, num_return_sequences=1, seed=(seed + try_count),
-                    max_new_tokens=max(args.retry_max_new_tokens, max_new_tokens),
-                ),
-                desc=f"fold {fold} retry {try_count + 1}",
+                sentences, failed_idxs, retry_fn, desc=f"fold {fold} retry {try_count + 1}",
             )
             for i, generated_string in retried.items():
                 save_data_dict[fold][i]["generated_string"] = generated_string
