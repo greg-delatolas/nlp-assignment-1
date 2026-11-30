@@ -121,6 +121,8 @@ sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot.sh "${options[@
 sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot-ood.sh "${options[@]}"
 ```
 
+The loss only covers the answer, not the instruction or the input text. Adapters trained before this change used a loss over the whole chat, so do not compare them with new ones.
+
 Fine-tuning reserves the demonstrations from the fold’s training split and trains on the remaining targets. Each evaluation job reads the matching adapter directory. To evaluate an existing adapter with different prompt settings, set `ADAPTER_PATH` to the directory containing its per-fold model directories when submitting the evaluation job. Pass `use_adapter=True` to `evaluate_predictions` for fine-tuned predictions.
 
 ### Classifying paraphrases
@@ -244,3 +246,60 @@ The notebook reads these folders in `part3/predictions/0-shot/class_names/`:
 * `Qwen%2FQwen3-4B/emotions/by-prompt/prompt1/`
 * `google%2Fgemma-4-E4B-it/emotions/by-prompt/prompt1/`
 * `AlexWortega%2Fopenjev%2Fqwen3.5-4b-nli-v5/emotions/`
+
+
+### Fine-tuning experiments (LoRA, class names, prompt1)
+
+All commands run from the repository root. `fine-tuning.sh` and the `generate-ft-*.sh` scripts accept these extra options. The other scripts reject them.
+
+| Option | What it controls |
+| --- | --- |
+| `--run_name NAME` | Keeps the adapters and predictions of each run apart. Training stops if the run already has an adapter for a requested fold. |
+| `--split tuning\|cv\|test` | Data to use (default `cv`). Training accepts `tuning` and `cv`. `test` evaluates all five CV adapters on the test set. |
+| `--fold N` | Train or evaluate one fold (0 to 4). |
+| `--learning_rate X` | Default `2e-4`. |
+| `--lora_r N` | Default `8`. Alpha is always `2r`. |
+| `--lora_targets attention\|attention-mlp` | Layers that get LoRA weights. Default `attention` (Q/K/V/O). |
+| `--num_train_epochs N` | Default `1`. |
+| `--train_batch_size N` | Default `64`. |
+| `--train_seed N` | Adapter initialisation, data order and dropout. Default `0`. |
+| `--max_steps N` | Stop early, for profiling. Also counts the FLOPs of full fine-tuning on 4 examples, without training that way. |
+| `--gradient_checkpointing` | Uses less memory but more FLOPs. Off by default. |
+
+Training settings (the last eight rows) and `--split tuning` need a `--run_name`. Evaluation ignores training settings, so both jobs can share the same options.
+
+**Data rules:** choose settings on the `tuning` split only (an 80/20 split of fold 0's training texts). Use the `cv` folds for the final comparison, the test set once at the end, and devtest only for error analysis.
+
+#### Setup (once)
+
+    uv sync
+    python part3/create_datasets.py --emotions --tuning_split
+
+The second command reads the existing CV folds and only writes `tuning_set.pkl`.
+
+Optional, to also record GPU energy (otherwise `energy_joules` is `null`):
+
+    uv pip install nvidia-ml-py
+
+`uv sync` removes this package again, because it is not in `pyproject.toml`.
+
+#### Stage 0: check the pipeline and profile
+
+Train for 50 steps at two batch sizes, then load the first adapter and evaluate it. The scores do not matter here. Batch size 64 may run out of memory, which is also a result.
+
+```bash
+base=(--emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --split tuning)
+job_id=$(sbatch --parsable part3/fine-tuning.sh "${base[@]}" --run_name profile-bs16 --train_batch_size 16 --max_steps 50)
+sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot.sh "${base[@]}" --run_name profile-bs16
+sbatch part3/fine-tuning.sh "${base[@]}" --run_name profile-bs64 --train_batch_size 64 --max_steps 50
+```
+
+In each `cost.json`, check that `lora_vs_forward` is about 2 and `full_vs_forward` is about 3. Use the speed and peak memory to choose the batch size and job time limits for the next stages.
+
+#### Where the results are
+
+* **Training:** `part3/lora-models/emotion/by-prompt/prompt1/class_name/runs/<run name>/<tuning or cv>/<model>-fold-<N>/` contains the adapter, `cost.json`, `meta_data.json` and the losses in `trainer_log_history.json`.
+* **Predictions:** the usual directory plus `run-<run name>/`, then `tuning/`, `test/` or `ood/` (nothing for `cv`). For `test` and `ood`, the number in the file name is the adapter's fold.
+* **Inference cost:** a `cost_*.json` file next to each predictions file. `generate.py` now writes it for every run, including 0-shot and few-shot.
+
+Training time, GPU-hours and energy leave out model loading, evaluation and FLOP counting. Inference measurements include retries but not model loading. Training FLOPs are an estimate: the average per padded token over four batches, multiplied by all padded tokens.

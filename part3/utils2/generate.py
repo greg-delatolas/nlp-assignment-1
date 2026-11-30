@@ -14,9 +14,11 @@ from tqdm import tqdm
 if __package__:
     from .prompt_catalog import DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION, build_instruction, class_letters
     from .model_names import LEGACY_LORA_NAME, model_label, model_source, prediction_label
+    from .cost_tracking import CostMeter
 else:
     from prompt_catalog import DEFAULT_CLASS_NAMES, DEFAULT_TASK_DESCRIPTION, build_instruction, class_letters
     from model_names import LEGACY_LORA_NAME, model_label, model_source, prediction_label
+    from cost_tracking import CostMeter
 
 class Generation:
     def __init__(self, model_name: str, device: str, 
@@ -29,6 +31,16 @@ class Generation:
             model_name, use_bf16=use_bf16 and self.device == "cuda", adapter_path=adapter_path
         )
         self.model.eval()
+        self.reset_usage()
+
+    def reset_usage(self):
+        # Totals over all generate calls. The padded and generated counts include padding.
+        self.usage = {"prompt_tokens": 0, "padded_prompt_tokens": 0, "generated_tokens": 0}
+
+    def _count_usage(self, input_ids, attention_mask, outputs):
+        self.usage["prompt_tokens"] += int(attention_mask.sum())
+        self.usage["padded_prompt_tokens"] += input_ids.numel()
+        self.usage["generated_tokens"] += outputs.shape[0] * (outputs.shape[1] - input_ids.shape[1])
 
     def _load_tokenizer_and_model(self, model_name: str, use_bf16: bool, adapter_path: str):
         kwargs = {}
@@ -118,6 +130,7 @@ class Generation:
                 top_k=0,
                 **self._gen_kw(max_new_tokens),
             )
+        self._count_usage(input_ids, attention_mask, outputs)
         return self._decode_new_tokens(outputs, input_ids.shape[-1])
 
     def generate_samples(self, question: str, instruction: str, num_return_sequences: int = 1, seed: int = 42, 
@@ -162,6 +175,7 @@ class Generation:
                 **self._gen_kw(max_new_tokens),
             )
 
+        self._count_usage(input_ids, attention_mask, outputs)
         generated_tokens, generated_strings = self._decode_new_tokens(
             outputs, input_ids.shape[-1]
         )
@@ -226,6 +240,9 @@ if __name__ == "__main__":
     parser.add_argument("--paraphrase_training_path", help="Original CV folds for evaluating flat paraphrase pairs")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--adapter_path", help="Fine-tuning output directory containing the per-fold adapters")
+    parser.add_argument("--adapter_folds", type=int, nargs="+",
+                        help="Evaluate the adapters of these folds on the same data (for single-fold test and OOD files). "
+                             "Each adapter gets its own predictions file")
     parser.add_argument("--num_examples_per_class", type=int, default=1)
     parser.add_argument("--batch_size", type=int, default=64,
                         help="Starting batch size; halved automatically on CUDA out-of-memory")
@@ -245,6 +262,8 @@ if __name__ == "__main__":
         parser.error(f"--adapter_path is required for {LEGACY_LORA_NAME}")
     if args.temperature is not None and not 0 < args.temperature < float("inf"):
         parser.error("--temperature must be a positive number; omit it for greedy decoding")
+    if args.adapter_folds and args.adapter_path is None:
+        parser.error("--adapter_folds requires --adapter_path")
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -318,6 +337,10 @@ if __name__ == "__main__":
         n = len(data)
         sentences = [s for s, _ in data]
         max_new_tokens = args.max_new_tokens or answer_token_budget(gen.tokenizer, answers)
+        num_retries = 0
+        gen.reset_usage()
+        meter = CostMeter()
+        meter.start()
         decoding = "greedy" if args.temperature is None else f"temperature {args.temperature:g}"
         print(f"fold {fold}: {decoding}, batch size {batch_state['size']}, max_new_tokens {max_new_tokens} "
               f"(retries: {args.retry_max_new_tokens})")
@@ -363,6 +386,7 @@ if __name__ == "__main__":
             failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
+            num_retries += len(failed_idxs)
             retry_budget = max(args.retry_max_new_tokens, max_new_tokens)
             if args.temperature is None:
                 def retry_fn(batch, retry_seed=seed + try_count, token_budget=retry_budget):
@@ -384,6 +408,8 @@ if __name__ == "__main__":
                     generated_string, args.class_names, args.answer_format
                 )
 
+        meter.stop()
+
         n_failed = sum(v["predicted_label"] == -1 for v in save_data_dict[fold].values())
         print(f"fold {fold}: {n_failed}/{n} predictions still unparseable after retries")
 
@@ -393,6 +419,18 @@ if __name__ == "__main__":
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
         print(f"Saved predictions to {output_file}")
+
+        # The "cost_" prefix keeps this file out of evaluate_predictions and the notebook's file patterns
+        cost = {
+            **meter.summary(), **gen.usage,
+            "examples": n, "retries": num_retries,
+            "seconds_per_1000_texts": 1000 * meter.seconds / n if n else None,
+            "final_batch_size": batch_state["size"],
+        }
+        cost_file = os.path.join(args.output_path, f"cost_{output_label}_{args.instruction_type}_{fold}.json")
+        with open(cost_file, "w") as f:
+            json.dump(cost, f, indent=2)
+        print(f"Saved inference cost to {cost_file}")
 
     predictions = {}
 
@@ -412,11 +450,24 @@ if __name__ == "__main__":
 
     if args.fold is not None:
         folds = {args.fold: folds[args.fold]}
+    # (fold used for the adapter and file name, fold of the data)
+    runs = [(fold, fold) for fold in folds]
+    if args.adapter_folds:
+        if len(folds) != 1:
+            parser.error("--adapter_folds needs data with a single fold, such as test_set.pkl or ood_set.pkl")
+        data_fold = next(iter(folds))
+        runs = [(adapter_fold, data_fold) for adapter_fold in args.adapter_folds]
+    if args.adapter_path is not None:
+        # Check every adapter first: PEFT would look for a missing folder on the Hugging Face Hub
+        missing = [path for path in (resolve_adapter_path(fold) for fold, _ in runs) if not os.path.isdir(path)]
+        if missing:
+            raise SystemExit("Adapter not found:\n" + "\n".join(missing))
+
     gen = None
-    for fold, data in tqdm(folds.items()):
+    for fold, data_fold in tqdm(runs):
         if gen is None or args.adapter_path is not None:
             free_generation(gen)
             gen = Generation(args.model_name, device=args.device, adapter_path=resolve_adapter_path(fold))
-        fold_instruction = examples_folds[fold] if args.instruction_type == "few-shot" else instruction
-        generate_predictions(gen, data["validation"], predictions, fold, fold_instruction, seed=args.seed)
+        fold_instruction = examples_folds[data_fold] if args.instruction_type == "few-shot" else instruction
+        generate_predictions(gen, folds[data_fold]["validation"], predictions, fold, fold_instruction, seed=args.seed)
     free_generation(gen)

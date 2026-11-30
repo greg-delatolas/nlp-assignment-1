@@ -6,6 +6,13 @@
 #     sbatch part3/<script>.sh --emotions   # emotion  (project):  part3/utils2, part3/data/emotion
 #     sbatch part3/generate-few-shot.sh --emotions --model_name google/gemma-3-1b-it
 #     sbatch part3/generate-0-shot.sh --emotions --temperature 0.7   # sample instead of greedy decoding
+# Fine-tuning (fine-tuning.sh and generate-ft-*.sh only):
+#     --run_name NAME            name of the run; keeps its adapters and predictions apart
+#     --split tuning|cv|test     data to use (default: cv). Training accepts tuning and cv
+#     --fold N                   train or evaluate one fold only
+#   Training settings, which need --run_name and which evaluation ignores:
+#     --learning_rate X  --lora_r N  --lora_targets attention|attention-mlp  --num_train_epochs N
+#     --train_batch_size N  --train_seed N  --max_steps N  --gradient_checkpointing
 # Create the datasets first with: python part3/create_datasets.py [--emotions]
 
 PROMPT_KEY=""
@@ -14,6 +21,13 @@ NUM_EXAMPLES_PER_CLASS="${DEFAULT_EXAMPLES_PER_CLASS:-0}"
 TEMPERATURE=""   # empty = greedy decoding
 CLASSIFICATION_FLAGS=false
 EMOTIONS=false
+RUN_NAME=""
+SPLIT=cv
+FOLD=""
+FT_FLAGS=false      # --run_name, --split, --fold or a training setting was given
+TRAIN_FLAGS=false   # a training setting was given
+TRAIN_BATCH_SIZE=64
+TRAIN_ARGS=()
 requested_adapter_path="${ADAPTER_PATH:-}"
 while (( $# )); do
   case "$1" in
@@ -64,6 +78,79 @@ while (( $# )); do
       MODEL_NAME="$2"
       shift 2
       ;;
+    --run_name)
+      if [[ ! "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        echo "--run_name may only contain letters, numbers, dots, underscores and hyphens" >&2
+        exit 1
+      fi
+      FT_FLAGS=true
+      RUN_NAME="$2"
+      shift 2
+      ;;
+    --split)
+      case "${2:-}" in
+        tuning|cv|test) SPLIT="$2" ;;
+        *) echo "--split expects tuning, cv or test" >&2; exit 1 ;;
+      esac
+      FT_FLAGS=true
+      shift 2
+      ;;
+    --fold)
+      if [[ ! "${2:-}" =~ ^[0-4]$ ]]; then
+        echo "--fold expects a number from 0 to 4" >&2
+        exit 1
+      fi
+      FT_FLAGS=true
+      FOLD="$2"
+      shift 2
+      ;;
+    --learning_rate)
+      if [[ ! "${2:-}" =~ ^([0-9]+([.][0-9]+)?|[.][0-9]+)([eE]-?[0-9]+)?$ ]]; then
+        echo "--learning_rate requires a positive number, e.g. 1e-4" >&2
+        exit 1
+      fi
+      TRAIN_FLAGS=true
+      TRAIN_ARGS+=("$1" "$2")
+      shift 2
+      ;;
+    --lora_r|--num_train_epochs|--train_batch_size|--max_steps)
+      if [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "$1 requires a positive integer" >&2
+        exit 1
+      fi
+      TRAIN_FLAGS=true
+      case "$1" in
+        --lora_r) TRAIN_ARGS+=(--r "$2") ;;   # fine_tuning.py sets alpha to 2r
+        --train_batch_size) TRAIN_BATCH_SIZE="$2" ;;
+        # A short profiling run also counts the FLOPs that full fine-tuning would need
+        --max_steps) TRAIN_ARGS+=(--max_steps "$2" --compare_full_flops) ;;
+        *) TRAIN_ARGS+=("$1" "$2") ;;
+      esac
+      shift 2
+      ;;
+    --train_seed)
+      if [[ ! "${2:-}" =~ ^[0-9]+$ ]]; then
+        echo "--train_seed requires a nonnegative integer" >&2
+        exit 1
+      fi
+      TRAIN_FLAGS=true
+      TRAIN_ARGS+=("$1" "$2")
+      shift 2
+      ;;
+    --lora_targets)
+      case "${2:-}" in
+        attention) ;;   # the default in fine_tuning.py
+        attention-mlp) TRAIN_ARGS+=(--target_modules q_proj k_proj v_proj o_proj gate_proj up_proj down_proj) ;;
+        *) echo "--lora_targets expects attention or attention-mlp" >&2; exit 1 ;;
+      esac
+      TRAIN_FLAGS=true
+      shift 2
+      ;;
+    --gradient_checkpointing)
+      TRAIN_FLAGS=true
+      TRAIN_ARGS+=("$1")
+      shift
+      ;;
     *) echo "Unknown argument '$1'" >&2; exit 1 ;;
   esac
 done
@@ -71,6 +158,25 @@ done
 if [[ "${PARAPHRASE_ONLY:-false}" == true && "$CLASSIFICATION_FLAGS" == true ]]; then
   echo "Pass classification options to generate-0-shot-paraphrases.sh after paraphrase.sh creates the texts." >&2
   exit 1
+fi
+
+if [[ "$FT_FLAGS" == true || "$TRAIN_FLAGS" == true ]]; then
+  if [[ "${TRAINING_ONLY:-false}" != true && "${USES_ADAPTER:-false}" != true ]]; then
+    echo "Run names, splits, folds and training settings only work with fine-tuning.sh and generate-ft-*.sh" >&2
+    exit 1
+  fi
+  if [[ -z "$RUN_NAME" && ( "$TRAIN_FLAGS" == true || "$SPLIT" == tuning ) ]]; then
+    echo "Training settings and --split tuning require --run_name, so that runs do not overwrite each other" >&2
+    exit 1
+  fi
+  if [[ "${TRAINING_ONLY:-false}" == true && "$SPLIT" == test ]]; then
+    echo "Training only accepts --split tuning or --split cv" >&2
+    exit 1
+  fi
+  if [[ "$SPLIT" == tuning && "${FOLD:-0}" != 0 ]]; then
+    echo "The tuning split only has fold 0" >&2
+    exit 1
+  fi
 fi
 
 if [[ "${EMOTIONS}" == true ]]; then
@@ -121,8 +227,18 @@ if [[ "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
   TASK_ARGS+=(--num_examples_per_class "$NUM_EXAMPLES_PER_CLASS")
   LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}/examples-per-class-${NUM_EXAMPLES_PER_CLASS}"
 fi
+# Tuning and CV adapters of a run stay apart: they were trained on different data.
+# The test and OOD sets are evaluated with the CV adapters.
+if [[ -n "$RUN_NAME" ]]; then
+  adapter_split=cv
+  if [[ "$SPLIT" == tuning ]]; then adapter_split=tuning; fi
+  LORA_OUTPUT_DIR="${LORA_OUTPUT_DIR}/runs/${RUN_NAME}/${adapter_split}"
+fi
+if [[ "$FT_FLAGS" == true || "$TRAIN_FLAGS" == true ]]; then
+  UTILS_DIR="part3/utils2"
+fi
 # A customized training run and its evaluation use the same adapter directory.
-if [[ -n "$variant" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
+if [[ -n "$RUN_NAME" || -n "$variant" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
   ADAPTER_PATH="$LORA_OUTPUT_DIR"
 fi
 ADAPTER_PATH="${requested_adapter_path:-$ADAPTER_PATH}"
@@ -145,7 +261,7 @@ prediction_directory() {
   python3 part3/utils2/model_names.py "$MODEL_NAME" "$INSTRUCTION_TYPE" \
     --dataset "$DATASET" --answer_format "$ANSWER_FORMAT" --prompt "$PROMPT_KEY" \
     --num_examples_per_class "$NUM_EXAMPLES_PER_CLASS" \
-    ${TEMPERATURE:+--temperature "$TEMPERATURE"} "$@"
+    ${TEMPERATURE:+--temperature "$TEMPERATURE"} ${RUN_NAME:+--run_name "$RUN_NAME"} "$@"
 }
 
 echo "Dataset: ${DATASET} | utils: ${UTILS_DIR} | data: ${DATA_DIR}"

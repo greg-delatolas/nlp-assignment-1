@@ -3,6 +3,7 @@
 Usage (from the repository root):
     python part3/create_datasets.py              # AG News  -> part3/data/          (tutorial)
     python part3/create_datasets.py --emotions   # emotion  -> part3/data/emotion/  (project)
+    python part3/create_datasets.py --emotions --tuning_split   # only add tuning_set.pkl (see below)
 
 Every pickle has the layout the utils scripts expect:
     [ {fold: {"training": [(text, label), ...], "validation": [(text, label), ...]}, ...} ]
@@ -16,6 +17,10 @@ Emotion (dair-ai/emotion, same pool/devtest as part2/project.ipynb):
     devtest_set.pkl            fold 0 = {training: CV pool, validation: 100-per-class devtest}
     test_set.pkl               fold 0 = {training: CV pool, validation: official test split}
     ood_set.pkl                GoEmotions single-label examples whose label is one of the 6 classes
+
+Fine-tuning hyperparameters (--tuning_split reads the saved CV folds and never changes them):
+    tuning_set.pkl             fold 0 = stratified 80/20 split of CV fold 0's *training* texts, so
+                               fold 0's validation texts are not used to choose hyperparameters
 """
 import argparse
 import os
@@ -25,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 from datasets import concatenate_datasets, load_dataset
+from sklearn.model_selection import train_test_split
 
 PART3_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PART3_DIR.parent))
@@ -109,6 +115,20 @@ def create_emotion(out_dir, num_folds, seeds, devtest_per_class, devtest_seed):
     save([{0: {"training": ood_train, "validation": ood_test}}], out_dir / "ood_set.pkl")
 
 
+def create_tuning_split(out_dir, validation_fraction=0.2, seed=0):
+    cv_path = out_dir / "cross_validation_sets.pkl"
+    if not cv_path.exists():
+        raise FileNotFoundError(f"{cv_path} not found: create the CV folds first (run without --tuning_split)")
+    with open(cv_path, "rb") as f:
+        pairs = pickle.load(f)[0][0]["training"]
+    training, validation = train_test_split(
+        pairs, test_size=validation_fraction, random_state=seed, stratify=[label for _, label in pairs]
+    )
+    summary("tuning training", training)
+    summary("tuning validation", validation)
+    save([{0: {"training": training, "validation": validation}}], out_dir / "tuning_set.pkl")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--emotions", action="store_true", help="create the dair-ai/emotion datasets instead of AG News")
@@ -116,9 +136,13 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="one CV split per seed; scripts use the first")
     parser.add_argument("--devtest_per_class", type=int, default=100, help="emotion only (part2 used 100)")
     parser.add_argument("--devtest_seed", type=int, default=0, help="emotion only (part2 used 0)")
+    parser.add_argument("--tuning_split", action="store_true",
+                        help="only create tuning_set.pkl from the existing CV folds")
     args = parser.parse_args()
 
-    if args.emotions:
+    if args.tuning_split:
+        create_tuning_split(PART3_DIR / "data" / "emotion" if args.emotions else PART3_DIR / "data")
+    elif args.emotions:
         create_emotion(PART3_DIR / "data" / "emotion", args.num_folds, args.seeds,
                        args.devtest_per_class, args.devtest_seed)
     else:

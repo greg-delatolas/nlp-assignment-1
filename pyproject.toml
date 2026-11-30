@@ -24,4 +24,5 @@ dependencies = [
     "torch>=2.14.1",
     "tqdm>=4.70.1",
     "transformers>=5.24.1",
+    "trl>=1.19.0",
 ]

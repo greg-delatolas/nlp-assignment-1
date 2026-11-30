@@ -22,6 +22,12 @@ if [[ -n "$PROMPT_KEY" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
 fi
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_PATH="${DATA_DIR}/cross_validation_sets.pkl"
+if [[ "$SPLIT" == tuning ]]; then
+  INPUT_PATH="${DATA_DIR}/tuning_set.pkl"
+  TRAIN_ARGS+=(--eval_strategy epoch)   # validation loss, on the tuning split only
+fi
+if [[ -n "$RUN_NAME" ]]; then TRAIN_ARGS+=(--no_overwrite); fi
+if [[ -n "$FOLD" ]]; then TRAIN_ARGS+=(--fold "$FOLD"); fi
 OUTPUT_DIR="${LORA_OUTPUT_DIR}"
 
 echo "Starting fine-tuning"
@@ -30,8 +36,8 @@ python3 ${UTILS_DIR}/fine_tuning.py \
   --input_path "${INPUT_PATH}" \
   --output_dir "${OUTPUT_DIR}" \
   --use_bf16 \
-  --per_device_train_batch_size 64 \
+  --per_device_train_batch_size "${TRAIN_BATCH_SIZE}" \
   --per_device_eval_batch_size 64 \
-  "${TASK_ARGS[@]}" || exit $?
+  "${TRAIN_ARGS[@]}" "${TASK_ARGS[@]}" || exit $?
 
 date '+[%H:%M:%S-%d/%m/%y]'

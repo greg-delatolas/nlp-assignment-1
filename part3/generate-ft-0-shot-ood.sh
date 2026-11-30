@@ -13,10 +13,20 @@ PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
 
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
+USES_ADAPTER=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
-FOLD=0
+if [[ "$SPLIT" != cv ]]; then
+  echo "The OOD set is always evaluated with the CV adapters: leave out --split" >&2
+  exit 1
+fi
+# The OOD set is stored as fold 0. Named runs evaluate every fold's adapter on it, or only the one
+# given with --fold. Other runs only evaluate the fold 0 adapter, as before.
+FOLD_ARGS=(--fold 0)
+if [[ -n "$RUN_NAME" || -n "$FOLD" ]]; then
+  FOLD_ARGS+=(--adapter_folds ${FOLD:-0 1 2 3 4})
+fi
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct-ft-lora}"
 INPUT_OOD_PATH="${DATA_DIR}/ood_set.pkl"
 OUTPUT_OOD_PATH=$(prediction_directory --split ood --use_adapter) || exit 1
@@ -25,7 +35,7 @@ echo "Executing python script"
 
 # In order to generate the out-of-distribution predictions
 python3 ${UTILS_DIR}/generate.py \
-  --fold "${FOLD}" \
+  "${FOLD_ARGS[@]}" \
   --instruction_type "${INSTRUCTION_TYPE}" \
   --model_name "${MODEL_NAME}" \
   --input_path "${INPUT_OOD_PATH}" \

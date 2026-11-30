@@ -42,7 +42,7 @@ def prediction_label(model_name, *, use_adapter=False):
 
 def prediction_directory(root, model_name, instruction_type, *, dataset, answer_format="letter",
                          prompt="", num_examples_per_class=1, split="", use_adapter=False,
-                         allow_legacy=False, temperature=None):
+                         allow_legacy=False, temperature=None, run_name=""):
     """Directory containing this run's fold JSON files. Readers can opt into the older layout."""
     model = prediction_label(model_name, use_adapter=use_adapter)
     folder = "class_names" if answer_format == "class_name" else "abc"
@@ -52,11 +52,13 @@ def prediction_directory(root, model_name, instruction_type, *, dataset, answer_
     count_dir = f"examples-per-class-{num_examples_per_class}" if num_examples_per_class > 1 else ""
     # Greedy runs (no temperature) have no extra folder. ":g" makes 1 and 1.0 share one folder.
     temperature_dir = f"temperature-{float(temperature):g}" if temperature is not None else ""
-    suffix = prompt_dir / count_dir / temperature_dir / split
+    # Named fine-tuning runs keep their predictions apart, e.g. run-r8-lr1e-4/tuning
+    run_dir = f"run-{run_name}" if run_name else ""
+    suffix = prompt_dir / count_dir / temperature_dir / run_dir / split
     path = model_dir / dataset_dir / suffix
 
-    # The older layouts only ever held greedy runs
-    if allow_legacy and temperature is None:
+    # The older layouts only ever held greedy runs without a run name
+    if allow_legacy and temperature is None and not run_name:
         pattern = f"{model}_{instruction_type}_*.json"
         if not any(path.glob(pattern)):
             if dataset == "emotion":
@@ -81,7 +83,8 @@ if __name__ == "__main__":
     parser.add_argument("--answer_format", choices=("letter", "class_name"), default="letter")
     parser.add_argument("--prompt", default="")
     parser.add_argument("--num_examples_per_class", type=int, default=1)
-    parser.add_argument("--split", choices=("ood", "paraphrases"), default="")
+    parser.add_argument("--split", choices=("ood", "paraphrases", "tuning", "test"), default="")
     parser.add_argument("--use_adapter", action="store_true")
     parser.add_argument("--temperature", type=float)
+    parser.add_argument("--run_name", default="")
     print(prediction_directory("part3/predictions", **vars(parser.parse_args())))
