@@ -217,3 +217,30 @@ grep -E "temperature .*batch size|unparseable" slurm-*.out
 
 tail -n 20 -F slurm-{29872894,29872895,29872896,29872898}.out
 tail -n 20 -F slurm-29872894.out
+
+
+### Model comparison (0-shot)
+
+| Model | How it classifies | Run |
+| --- | --- | --- |
+| `Qwen/Qwen3-4B` | Generates a class name (`prompt1`) | Already done, **do not rerun**. |
+| `google/gemma-4-E4B-it` | Generates a class name (`prompt1`), with the same settings as Qwen | `generate-0-shot.sh` |
+| `AlexWortega/openjev/qwen3.5-4b-nli-v5` | Scores one hypothesis per emotion and picks the one with the highest entailment probability | `openjev-0-shot.sh` |
+
+Gemma 4 E4B (about 16 GB of weights, so the first run also needs time to download them):
+
+sbatch --time=01:00:00 part3/generate-0-shot.sh --emotions --model_name google/gemma-4-E4B-it --answer_format class_name --prompt prompt1
+
+OpenJev 4B (about 9 GB of weights):
+
+sbatch part3/openjev-0-shot.sh --emotions
+
+OpenJev is not a text generator, so it has no prompt, answer format, demonstrations, temperature or retries, and its answers are never unparseable. `openjev-0-shot.sh` only accepts `--emotions` and `--model_name`. It scores each text against six hypotheses, e.g. `The answer to "Which emotion does the text express?" is joy: joy`. This is the template from the authors' `openjev_decide.py`. We did not tune its wording on our data. The weights are pinned to one version of the model repository.
+
+Before the full run, the OpenJev job checks one easy true pair and one easy false pair. Its log should say `Sanity check, P(entailment): <high>, <low>`. If the check fails, the job stops without saving any predictions.
+
+The notebook reads these folders in `part3/predictions/0-shot/class_names/`:
+
+* `Qwen%2FQwen3-4B/emotions/by-prompt/prompt1/`
+* `google%2Fgemma-4-E4B-it/emotions/by-prompt/prompt1/`
+* `AlexWortega%2Fopenjev%2Fqwen3.5-4b-nli-v5/emotions/`
