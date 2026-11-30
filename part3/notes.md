@@ -283,18 +283,131 @@ Optional, to also record GPU energy (otherwise `energy_joules` is `null`):
 
 `uv sync` removes this package again, because it is not in `pyproject.toml`.
 
-#### Stage 0: check the pipeline and profile
-
-Train for 50 steps at two batch sizes, then load the first adapter and evaluate it. The scores do not matter here. Batch size 64 may run out of memory, which is also a result.
+#### Helpers (run in every new Bash session)
 
 ```bash
-base=(--emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --split tuning)
-job_id=$(sbatch --parsable part3/fine-tuning.sh "${base[@]}" --run_name profile-bs16 --train_batch_size 16 --max_steps 50)
-sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot.sh "${base[@]}" --run_name profile-bs16
-sbatch part3/fine-tuning.sh "${base[@]}" --run_name profile-bs64 --train_batch_size 64 --max_steps 50
+BS=16   # batch size chosen in Stage 0
+big=(--emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name)
+small=(--emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name)
+
+# Train on the tuning split, then predict: tune RUN_NAME TRAINING_OPTIONS... (uses "${model[@]}")
+tune() {
+  local name=$1 job; shift
+  job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --split tuning --run_name "$name" "$@") || return
+  sbatch --dependency="afterok:${job}" part3/generate-ft-0-shot.sh "${model[@]}" --split tuning --run_name "$name"
+}
 ```
 
-In each `cost.json`, check that `lora_vs_forward` is about 2 and `full_vs_forward` is about 3. Use the speed and peak memory to choose the batch size and job time limits for the next stages.
+#### Stage 0: check the GPU pipeline and measure cost
+
+Ignore F1. Check `cost.json`: no `flops_error`, `lora_vs_forward` ≈ 2, `full_vs_forward` ≈ 3. Choose `BS` and the job time limits.
+
+```bash
+model=("${big[@]}")
+tune profile-bs16 --train_batch_size 16 --max_steps 50
+sbatch part3/fine-tuning.sh "${big[@]}" --split tuning --run_name profile-bs64 --train_batch_size 64 --max_steps 50
+
+model=("${small[@]}")
+tune profile-bs16 --train_batch_size 16 --max_steps 50
+```
+
+#### Stage 1: tune on the tuning split
+
+Choose by tuning macro-F1. If practically tied, choose the cheaper run. Finish each step before starting the next.
+
+**1a. 4B learning rate**
+
+```bash
+model=("${big[@]}")
+for lr in 5e-5 1e-4 2e-4; do
+  tune "r8-lr${lr}-attn-ep1" --train_batch_size "$BS" --learning_rate "$lr"
+done
+```
+
+**1b. 4B rank** (r=8 is already done in 1a)
+
+```bash
+LR=1e-4   # replace with the best from 1a
+model=("${big[@]}")
+for r in 2 32; do
+  tune "r${r}-lr${LR}-attn-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$r"
+done
+```
+
+**1c. 4B LoRA layers** (attention is already done)
+
+```bash
+R=8   # replace with the best from 1b
+model=("${big[@]}")
+tune "r${R}-lr${LR}-attention-mlp-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --lora_targets attention-mlp
+```
+
+**1d. 4B epochs** (1 epoch is already done)
+
+```bash
+TARGETS=attention   # replace with the best from 1c: attention or attention-mlp
+model=("${big[@]}")
+tune "r${R}-lr${LR}-${TARGETS}-ep3" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs 3
+```
+
+**1e. 0.5B learning rate** (other settings from 4B)
+
+```bash
+EPOCHS=1   # replace with the best from 1d
+model=("${small[@]}")
+for lr in 5e-5 1e-4 2e-4; do
+  tune "r${R}-lr${lr}-${TARGETS}-ep${EPOCHS}" --train_batch_size "$BS" --learning_rate "$lr" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs "$EPOCHS"
+done
+```
+
+Tuning macro-F1 (Python, from the repository root):
+
+```python
+from part3.utils2.eval_analysis_utils import evaluate_predictions
+from part3.utils2.model_names import prediction_directory
+
+model, run = "Qwen/Qwen3-4B", "r8-lr1e-4-attn-ep1"
+path = prediction_directory("part3/predictions", model, "0-shot", dataset="emotion", answer_format="class_name",
+                            prompt="prompt1", split="tuning", use_adapter=True, run_name=run)
+evaluate_predictions(path, model, "0-shot", labels=list(range(6)), use_adapter=True)
+```
+
+#### Stage 2: final runs
+
+Do not change settings after this point.
+
+**2a. Train all 5 folds (one job each), then predict CV**
+
+```bash
+BS=16; R=8; TARGETS=attention; EPOCHS=1   # replace with the chosen settings
+LR_BIG=1e-4; LR_SMALL=1e-4                # replace with the best from 1a and 1e
+
+# final LEARNING_RATE (uses "${model[@]}")
+final() {
+  local jobs="" job fold
+  for fold in 0 1 2 3 4; do
+    job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --run_name final --split cv --fold "$fold" \
+      --train_batch_size "$BS" --learning_rate "$1" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs "$EPOCHS") || return
+    jobs="${jobs}:${job}"
+  done
+  sbatch --dependency="afterok${jobs}" part3/generate-ft-0-shot.sh "${model[@]}" --run_name final
+}
+
+model=("${big[@]}");   final "$LR_BIG"
+model=("${small[@]}"); final "$LR_SMALL"
+```
+
+**2b. Test (once) and OOD, after 2a finishes.** Each job evaluates all 5 adapters.
+
+```bash
+for name in big small; do
+  if [[ $name == big ]]; then model=("${big[@]}"); else model=("${small[@]}"); fi
+  sbatch part3/generate-ft-0-shot.sh "${model[@]}" --run_name final --split test
+  sbatch part3/generate-ft-0-shot-ood.sh "${model[@]}" --run_name final
+done
+```
+
+**2c. Compare:** CV macro-F1 with ROPE, then test and OOD scores, then Pareto plots of macro-F1 against training GPU-hours and inference time.
 
 #### Where the results are
 
