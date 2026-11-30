@@ -29,38 +29,38 @@
 * Write the prompt 2 times.
 * Chain of thought.
 
+## Running jobs
 
-## How to call the .sh files
+Run everything from the repository root on the cluster, in Bash. Follow a job with `tail -n 60 -F slurm-<job id>.out`.
 
-Run these commands from the repository root on the cluster.
+### Options
 
-All classification jobs and `fine-tuning.sh` accept the same options.
-
-| Option | What it controls |
+| Option | Meaning |
 | --- | --- |
-| `--emotions` | Use the emotion dataset. The default dataset is AG News. |
-| `--model_name MODEL` | Choose the model by course alias, Hugging Face ID, or local checkpoint. |
-| `--prompt KEY` | Load a template such as `prompt1` or `prompt2` from [prompts.json](prompts.json). |
-| `--answer_format letter\|class_name` | Choose the answer used for demonstrations, training targets, and scoring. The default is `letter`. |
-| `--num_examples_per_class N` | Use `0` for zero-shot or a positive number for distinct demonstrations per class. The two `generate-few-shot*` scripts default to `1`. Other classifiers and fine-tuning default to `0`. |
-| `--temperature T` | Sample answers at temperature `T` (a positive number). Omit it for greedy decoding. Fine-tuning accepts the flag but ignores it. `paraphrase.sh` rejects it, as it does the other classification options. |
+| `--emotions` | Emotion dataset (default: AG News). |
+| `--model_name MODEL` | Course alias, Hugging Face ID or local checkpoint. |
+| `--prompt KEY` | Prompt from [prompts.json](prompts.json). |
+| `--answer_format letter\|class_name` | Default `letter`. |
+| `--num_examples_per_class N` | `0` = zero-shot. Default `1` for `generate-few-shot*`, otherwise `0`. |
+| `--temperature T` | Sample at temperature `T` (default: greedy). Ignored by fine-tuning. |
 
-### Zero-shot emotion classification
+`paraphrase.sh` only accepts `--emotions` and `--model_name`. For OpenJev, see [Model comparison](#model-comparison-0-shot).
 
-Use `--answer_format class_name` to ask the model to reply with one of the six emotion names.
+### Results
 
-```bash
-sbatch part3/generate-0-shot.sh --emotions --prompt prompt1 --answer_format class_name
-```
+Predictions: `part3/predictions/<0-shot|few-shot>/<abc|class_names>/<model>/<emotions|ag_news>/`, followed by these folders when they apply:
 
-For a tweet labeled `love`, the replies `love` and `Love` both score as correct. A reply of `joy` scores as incorrect. A letter such as `C` triggers a retry. If all three retries produce invalid replies, the prediction counts as incorrect.
+`by-prompt/<key>/`, `examples-per-class-N/` (N > 1), `temperature-T/`, `run-<name>/`, then `ood/`, `paraphrases/`, `tuning/` or `test/`
 
-Once the job finishes, evaluate its predictions from a Python session started in the repository root. This example uses the script’s default model.
+* There is one JSON file per fold. Inference cost is saved next to it in `cost_*.json`.
+* Runs with the same path overwrite each other. Use a new prompt key when you edit a prompt. An `ADAPTER_PATH` or `INPUT_PARAPHRASED_PATH` override does not change the path.
+* Invalid answers are retried up to 3 times, then count as wrong.
+* Few-shot runs (N > 0) use `instruction_type="few-shot"`, even if the script name contains `0-shot`. Fine-tuned runs need `use_adapter=True`.
 
 ```python
 from part3.utils2.eval_analysis_utils import evaluate_predictions
 
-scores = evaluate_predictions(
+evaluate_predictions(
     output_path="part3/predictions/0-shot/class_names/qwen-0.5b-instruct/emotions/by-prompt/prompt1",
     model_name="qwen-0.5b-instruct",
     instruction_type="0-shot",
@@ -68,178 +68,70 @@ scores = evaluate_predictions(
 )
 ```
 
-To run the same prompt in the default letter format, omit `--answer_format`.
 
-```bash
-sbatch part3/generate-0-shot.sh --emotions --prompt prompt1
-```
-
-### Few-shot and out-of-distribution classification
-
-These runs use the same prompt and ask for two distinct examples per emotion (12 demonstrations per input). Each demonstration ends with the emotion name.
-
-```bash
-sbatch part3/generate-few-shot.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
-sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
-```
-
-To compare zero-shot on the OOD set, use the same flags with `--num_examples_per_class 0`. With positive counts, use `instruction_type="few-shot"` when evaluating predictions, even when the script name contains `0-shot`.
-
-These commands use the default letter format.
-
-```bash
-sbatch part3/generate-few-shot.sh --emotions --prompt prompt1 --num_examples_per_class 3
-sbatch part3/generate-few-shot.sh --prompt prompt2 --num_examples_per_class 2
-sbatch part3/generate-few-shot-ood.sh --emotions --num_examples_per_class 2
-```
-
-### Finding and comparing prediction files
-
-Prediction jobs save one JSON file per fold under `part3/predictions/<0-shot or few-shot>/<abc or class_names>/<model>/<dataset>/`. The job log prints the exact file path. These are the output directories for zero-shot emotion classification with the default prompt.
-
-| Model | Letter answers | Class-name answers |
-| --- | --- | --- |
-| `qwen-0.5b-instruct` | `0-shot/abc/qwen-0.5b-instruct/emotions/` | `0-shot/class_names/qwen-0.5b-instruct/emotions/` |
-| `Qwen/Qwen3-4B` | `0-shot/abc/Qwen%2FQwen3-4B/emotions/` | `0-shot/class_names/Qwen%2FQwen3-4B/emotions/` |
-
-Paths in the table are relative to `part3/predictions/`. The fold filename still includes the model, shot mode, and fold number, e.g. `qwen-0.5b-instruct_0-shot_0.json`.
-
-The dataset folder is `emotions/` for `--emotions` and `ag_news/` for AG News. A named prompt adds `by-prompt/<key>/`, counts above one add `examples-per-class-N/`, and a temperature adds `temperature-T/`. OOD and paraphrase evaluation add `ood/` and `paraphrases/` at the end. Fine-tuned models use their adapter label, e.g. `qwen-0.5b-instruct-ft-lora/`.
-
-For example, an OOD emotion run with Qwen, `prompt2`, class names, and two examples per class writes to `part3/predictions/few-shot/class_names/qwen-0.5b-instruct/emotions/by-prompt/prompt2/examples-per-class-2/ood/`. Pass the directory containing the fold files to `evaluate_predictions`.
-
-Runs that resolve to the same path overwrite the previous JSON for that fold. Use a new prompt key if you edit a template and want to keep both versions. A different script name alone does not create a separate result if both scripts evaluate the same data with the same effective settings. An `ADAPTER_PATH` or `INPUT_PARAPHRASED_PATH` override also reuses the output location for those settings.
-
-### Fine-tuning and evaluation
-
-Train an adapter, then evaluate it with the same dataset, model, prompt, answer format, and count. From Bash, the Slurm dependency runs evaluation after training succeeds.
-
-```bash
-options=(--emotions --model_name qwen-0.5b-instruct --prompt prompt2 --answer_format class_name --num_examples_per_class 2)
-job_id=$(sbatch --parsable part3/fine-tuning.sh "${options[@]}")
-sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot.sh "${options[@]}"
-sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot-ood.sh "${options[@]}"
-```
-
-The loss only covers the answer, not the instruction or the input text. Adapters trained before this change used a loss over the whole chat, so do not compare them with new ones.
-
-Fine-tuning reserves the demonstrations from the fold’s training split and trains on the remaining targets. Each evaluation job reads the matching adapter directory. To evaluate an existing adapter with different prompt settings, set `ADAPTER_PATH` to the directory containing its per-fold model directories when submitting the evaluation job. Pass `use_adapter=True` to `evaluate_predictions` for fine-tuned predictions.
-
-### Classifying paraphrases
-
-First create the rewritten texts. Then pass the classification options to the evaluation job. Few-shot demonstrations come from the original training fold.
-
-```bash
-job_id=$(sbatch --parsable part3/paraphrase.sh --emotions)
-sbatch --dependency="afterok:${job_id}" part3/generate-0-shot-paraphrases.sh --emotions --prompt prompt1 --answer_format class_name --num_examples_per_class 2
-```
-
-The `sbatch.sh` helper forwards its arguments to both the few-shot generation job and the fine-tuning job.
-
-```bash
-bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
-```
-
-
-
+## Get to Work 1: prompting
 
 ### Answer format
-sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name 
-sbatch part3/generate-0-shot.sh --emotions --model_name  qwen-0.5b-instruct 
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name 
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B
 
+```bash
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B
+```
 
+### Prompts
 
-### Different prompts
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt2
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt3
-sbatch part3/generate-0-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt4
+```bash
+for prompt in prompt1 prompt2 prompt3 prompt4; do
+  sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt "$prompt"
+done
+```
 
-### Different number of examples in few-shot
+### Number of examples
 
-sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 1
+```bash
+for model in Qwen/Qwen3-4B qwen-0.5b-instruct; do
+  for n in 1 2 4 8; do
+    sbatch part3/generate-few-shot.sh --emotions --model_name "$model" --answer_format class_name --prompt prompt1 --num_examples_per_class "$n"
+  done
+done
+```
 
-sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 2
+### Temperature
 
-sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 4
+Greedy is the baseline: **do not rerun it**. The notebook uses the saved `prompt1` run, or the default-prompt run if there is none (same text). Sampling uses `top_p=1`, `top_k=0` and seed 0.
 
-sbatch part3/generate-few-shot.sh --emotions --model_name  Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --num_examples_per_class 8
+```bash
+for t in 0.3 0.7 1.0 1.5; do
+  sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature "$t"
+done
+```
 
+* `first_pass_label`: answer before retries (`-1` = invalid). Shows the direct effect of temperature.
+* `predicted_label`: final answer. Use it to compare with greedy.
+* Retries use the run's temperature; greedy runs retry at 1.0.
+* The saved greedy runs have no first-pass labels, so first-pass rates are compared with T=0.3.
 
-#----
-
-sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 1
-
-sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 2
-
-sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 4
-
-sbatch part3/generate-few-shot.sh --emotions --model_name  qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --num_examples_per_class 8
-
-
-### Temperature (0-shot, class names, prompt1)
-
-Greedy is the baseline. **Do not rerun it.** The notebook reads the saved 0-shot class-name results for each model from the `by-prompt/prompt1/` folder. If there are none, it uses the default-prompt folder, because the prompt text is the same.
-
-Each run below saves its results in `by-prompt/prompt1/temperature-T/`. Only the temperature changes: `top_p=1` and `top_k=0` turn those filters off, and the other model defaults are the same as for greedy. Each temperature is run once, with seed 0.
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.3
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.7
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.0
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.5
-
-
-#----
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.3
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.7
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.0
-
-sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.5
-
-
-#### Unparseable answers
-
-An unparseable answer is retried up to three times. Temperature runs retry at their own temperature. The saved greedy runs retried by sampling at temperature 1.0. Retries can hide the effect of temperature, so each prediction in the new JSON files stores both results:
-
-* `first_pass_label` is the first answer, before any retries (`-1` = unparseable). It shows the direct effect of temperature.
-* `predicted_label` is the final answer after retries. Use it to compare with greedy.
-
-The saved greedy files only have the final answer, so the notebook compares first-pass rates with temperature 0.3 instead. To see the counts in the job logs, run this from the directory where the jobs were submitted:
-
-grep -E "temperature .*batch size|unparseable" slurm-*.out
-
-
-tail -n 20 -F slurm-{29872894,29872895,29872896,29872898}.out
-tail -n 20 -F slurm-29872894.out
-
+Invalid-answer counts: `grep -E "temperature .*batch size|unparseable" slurm-*.out`
 
 ### Model comparison (0-shot)
 
-| Model | How it classifies | Run |
-| --- | --- | --- |
-| `Qwen/Qwen3-4B` | Generates a class name (`prompt1`) | Already done, **do not rerun**. |
-| `google/gemma-4-E4B-it` | Generates a class name (`prompt1`), with the same settings as Qwen | `generate-0-shot.sh` |
-| `AlexWortega/openjev/qwen3.5-4b-nli-v5` | Scores one hypothesis per emotion and picks the one with the highest entailment probability | `openjev-0-shot.sh` |
+Qwen3-4B (`prompt1`, class names) is already done: **do not rerun it**.
 
-Gemma 4 E4B (about 16 GB of weights, so the first run also needs time to download them):
-
+```bash
+# Gemma 4 E4B: same settings as Qwen. Downloads about 16 GB the first time.
 sbatch --time=01:00:00 part3/generate-0-shot.sh --emotions --model_name google/gemma-4-E4B-it --answer_format class_name --prompt prompt1
 
-OpenJev 4B (about 9 GB of weights):
-
+# OpenJev 4B: about 9 GB
 sbatch part3/openjev-0-shot.sh --emotions
+```
 
-OpenJev is not a text generator, so it has no prompt, answer format, demonstrations, temperature or retries, and its answers are never unparseable. `openjev-0-shot.sh` only accepts `--emotions` and `--model_name`. It scores each text against six hypotheses, e.g. `The answer to "Which emotion does the text express?" is joy: joy`. This is the template from the authors' `openjev_decide.py`. We did not tune its wording on our data. The weights are pinned to one version of the model repository.
+OpenJev scores one hypothesis per emotion and picks the one with the highest entailment probability:
 
-Before the full run, the OpenJev job checks one easy true pair and one easy false pair. Its log should say `Sanity check, P(entailment): <high>, <low>`. If the check fails, the job stops without saving any predictions.
+* It only accepts `--emotions` and `--model_name`. There is no prompt, sampling or invalid answer.
+* It uses the authors' template, not tuned on our data, and a pinned version of the weights.
+* The log should show `Sanity check, P(entailment): <high>, <low>`. If the check fails, the job stops without saving predictions.
 
 The notebook reads these folders in `part3/predictions/0-shot/class_names/`:
 
@@ -248,72 +140,101 @@ The notebook reads these folders in `part3/predictions/0-shot/class_names/`:
 * `AlexWortega%2Fopenjev%2Fqwen3.5-4b-nli-v5/emotions/`
 
 
-### Fine-tuning experiments (LoRA, class names, prompt1)
+## Get to Work 2 and 3: fine-tuning
 
-All commands run from the repository root. `fine-tuning.sh` and the `generate-ft-*.sh` scripts accept these extra options. The other scripts reject them.
+LoRA on the attention layers (Q/K/V/O), `prompt1`, class names, no demonstrations, batch size 16. The loss only covers the answer, so do not compare with adapters trained before this change.
 
-| Option | What it controls |
+| Data | Use |
 | --- | --- |
-| `--run_name NAME` | Keeps the adapters and predictions of each run apart. Training stops if the run already has an adapter for a requested fold. |
-| `--split tuning\|cv\|test` | Data to use (default `cv`). Training accepts `tuning` and `cv`. `test` evaluates all five CV adapters on the test set. |
-| `--fold N` | Train or evaluate one fold (0 to 4). |
-| `--learning_rate X` | Default `2e-4`. |
-| `--lora_r N` | Default `8`. Alpha is always `2r`. |
-| `--lora_targets attention\|attention-mlp` | Layers that get LoRA weights. Default `attention` (Q/K/V/O). |
-| `--num_train_epochs N` | Default `1`. |
-| `--train_batch_size N` | Default `64`. |
-| `--train_seed N` | Adapter initialisation, data order and dropout. Default `0`. |
-| `--max_steps N` | Stop early, for profiling. Also counts the FLOPs of full fine-tuning on 4 examples, without training that way. |
-| `--gradient_checkpointing` | Uses less memory but more FLOPs. Off by default. |
+| `tuning` (80/20 split of fold 0's training texts) | Choose settings |
+| `cv` | Final comparison |
+| test set | Once, at the end |
+| OOD | Final robustness check |
+| devtest | Error analysis only |
 
-Training settings (the last eight rows) and `--split tuning` need a `--run_name`. Evaluation ignores training settings, so both jobs can share the same options.
+### Options
 
-**Data rules:** choose settings on the `tuning` split only (an 80/20 split of fold 0's training texts). Use the `cv` folds for the final comparison, the test set once at the end, and devtest only for error analysis.
+Only for `fine-tuning.sh` and `generate-ft-*.sh`:
 
-#### Setup (once)
+| Option | Meaning |
+| --- | --- |
+| `--run_name NAME` | Keeps runs apart. Training does not overwrite an existing adapter. |
+| `--split tuning\|cv\|test` | Default `cv`. `test` is for evaluation only and uses the CV adapters. Not for OOD. |
+| `--fold N` | One fold only (0 to 4). |
 
-    uv sync
-    python part3/create_datasets.py --emotions --tuning_split
+Training settings. They need `--run_name`, as does `--split tuning`. Evaluation ignores them.
 
-The second command reads the existing CV folds and only writes `tuning_set.pkl`.
+| Option | Default |
+| --- | --- |
+| `--learning_rate X` | `2e-4` |
+| `--lora_r N` (alpha is always `2r`) | `8` |
+| `--lora_targets attention\|attention-mlp` | `attention` |
+| `--num_train_epochs N` | `1` |
+| `--train_batch_size N` | `64` (the commands below use 16) |
+| `--train_seed N` | `0` |
+| `--max_steps N` (short profiling run, also compares FLOPs with full fine-tuning) | off |
+| `--gradient_checkpointing` (less memory, more FLOPs) | off |
 
-Optional, to also record GPU energy (otherwise `energy_joules` is `null`):
-
-    uv pip install nvidia-ml-py
-
-`uv sync` removes this package again, because it is not in `pyproject.toml`.
-
-#### Helpers (run in every new Bash session)
+### Setup (once)
 
 ```bash
-BS=16   # batch size chosen in Stage 0
+uv sync
+source .venv/bin/activate
+python part3/create_datasets.py --emotions --tuning_split   # only writes tuning_set.pkl
+uv pip install nvidia-ml-py   # optional, records GPU energy; reinstall after each uv sync
+```
+
+### Helpers (run in every new terminal)
+
+Also set any of `LR`, `R`, `EPOCHS` and `LR_SMALL` that you have already chosen.
+
+```bash
+BS=16
 big=(--emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name)
 small=(--emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name)
 
-# Train on the tuning split, then predict: tune RUN_NAME TRAINING_OPTIONS... (uses "${model[@]}")
+# tune RUN_NAME TRAINING_OPTIONS...: train on the tuning split, then predict
 tune() {
   local name=$1 job; shift
   job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --split tuning --run_name "$name" "$@") || return
   sbatch --dependency="afterok:${job}" part3/generate-ft-0-shot.sh "${model[@]}" --split tuning --run_name "$name"
 }
+
+# final LEARNING_RATE: train the 5 CV folds, then predict
+final() {
+  local jobs="" job fold
+  for fold in 0 1 2 3 4; do
+    job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --run_name final --split cv --fold "$fold" \
+      --train_batch_size "$BS" --learning_rate "$1" --lora_r "$R" --num_train_epochs "$EPOCHS") || return
+    jobs="${jobs}:${job}"
+  done
+  sbatch --dependency="afterok${jobs}" part3/generate-ft-0-shot.sh "${model[@]}" --run_name final
+}
 ```
 
-#### Stage 0: check the GPU pipeline and measure cost
+### Stage 0: check that it runs and what it costs
 
-Ignore F1. Check `cost.json`: no `flops_error`, `lora_vs_forward` ≈ 2, `full_vs_forward` ≈ 3. Choose `BS` and the job time limits.
+Ignore F1. In `cost.json`, check for no `flops_error`, `lora_vs_forward` ≈ 2 and `full_vs_forward` ≈ 3.
+
+**4B: done, do not rerun** (A100 40 GB, 50 steps)
+
+| | Result |
+| --- | --- |
+| Batch size 16 | 40.1 examples/s, 19.0 GiB peak allocated (28.2 reserved), 240 W |
+| Batch size 64 | Out of memory |
+| FLOPs vs a forward pass | LoRA 2.01×, full fine-tuning 3.01× |
+| Generation | About 125 texts/s, 0/2784 invalid |
+
+**0.5B: must pass before 1d**
 
 ```bash
-model=("${big[@]}")
-tune profile-bs16 --train_batch_size 16 --max_steps 50
-sbatch part3/fine-tuning.sh "${big[@]}" --split tuning --run_name profile-bs64 --train_batch_size 64 --max_steps 50
-
 model=("${small[@]}")
 tune profile-bs16 --train_batch_size 16 --max_steps 50
 ```
 
-#### Stage 1: tune on the tuning split
+### Stage 1: choose settings
 
-Choose by tuning macro-F1. If practically tied, choose the cheaper run. Finish each step before starting the next.
+Choose by tuning macro-F1. If practically tied, choose the cheaper run. Run the steps in order; jobs within a step run in parallel. The values marked "replace" are placeholders.
 
 **1a. 4B learning rate**
 
@@ -324,95 +245,129 @@ for lr in 5e-5 1e-4 2e-4; do
 done
 ```
 
-**1b. 4B rank** (r=8 is already done in 1a)
+**1b. 4B rank:** 32 vs 8 (from 1a)
 
 ```bash
-LR=1e-4   # replace with the best from 1a
+LR=1e-4   # replace: best from 1a
 model=("${big[@]}")
-for r in 2 32; do
-  tune "r${r}-lr${LR}-attn-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$r"
-done
+tune "r32-lr${LR}-attn-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r 32
 ```
 
-**1c. 4B LoRA layers** (attention is already done)
+**1c. 4B epochs:** 3 vs 1 (best run so far)
 
 ```bash
-R=8   # replace with the best from 1b
+R=8   # replace: best from 1b
 model=("${big[@]}")
-tune "r${R}-lr${LR}-attention-mlp-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --lora_targets attention-mlp
+tune "r${R}-lr${LR}-attn-ep3" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --num_train_epochs 3
 ```
 
-**1d. 4B epochs** (1 epoch is already done)
+**1d. 0.5B learning rate:** rank and epochs from 4B
 
 ```bash
-TARGETS=attention   # replace with the best from 1c: attention or attention-mlp
-model=("${big[@]}")
-tune "r${R}-lr${LR}-${TARGETS}-ep3" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs 3
-```
-
-**1e. 0.5B learning rate** (other settings from 4B)
-
-```bash
-EPOCHS=1   # replace with the best from 1d
+EPOCHS=1   # replace: best from 1c
 model=("${small[@]}")
 for lr in 5e-5 1e-4 2e-4; do
-  tune "r${R}-lr${lr}-${TARGETS}-ep${EPOCHS}" --train_batch_size "$BS" --learning_rate "$lr" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs "$EPOCHS"
+  tune "r${R}-lr${lr}-attn-ep${EPOCHS}" --train_batch_size "$BS" --learning_rate "$lr" --lora_r "$R" --num_train_epochs "$EPOCHS"
 done
 ```
 
-Tuning macro-F1 (Python, from the repository root):
+**Score a run:** change `model` and `run`
 
 ```python
 from part3.utils2.eval_analysis_utils import evaluate_predictions
 from part3.utils2.model_names import prediction_directory
 
-model, run = "Qwen/Qwen3-4B", "r8-lr1e-4-attn-ep1"
+model, run = "Qwen/Qwen3-4B", "r8-lr1e-4-attn-ep1"   # 0.5B: "qwen-0.5b-instruct"
 path = prediction_directory("part3/predictions", model, "0-shot", dataset="emotion", answer_format="class_name",
                             prompt="prompt1", split="tuning", use_adapter=True, run_name=run)
 evaluate_predictions(path, model, "0-shot", labels=list(range(6)), use_adapter=True)
 ```
 
-#### Stage 2: final runs
+### Stage 2: final results
 
-Do not change settings after this point.
+Do not change settings based on these results.
 
-**2a. Train all 5 folds (one job each), then predict CV**
-
-```bash
-BS=16; R=8; TARGETS=attention; EPOCHS=1   # replace with the chosen settings
-LR_BIG=1e-4; LR_SMALL=1e-4                # replace with the best from 1a and 1e
-
-# final LEARNING_RATE (uses "${model[@]}")
-final() {
-  local jobs="" job fold
-  for fold in 0 1 2 3 4; do
-    job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --run_name final --split cv --fold "$fold" \
-      --train_batch_size "$BS" --learning_rate "$1" --lora_r "$R" --lora_targets "$TARGETS" --num_train_epochs "$EPOCHS") || return
-    jobs="${jobs}:${job}"
-  done
-  sbatch --dependency="afterok${jobs}" part3/generate-ft-0-shot.sh "${model[@]}" --run_name final
-}
-
-model=("${big[@]}");   final "$LR_BIG"
-model=("${small[@]}"); final "$LR_SMALL"
-```
-
-**2b. Test (once) and OOD, after 2a finishes.** Each job evaluates all 5 adapters.
+**2a. 4B: CV** (after 1c, can run alongside 1d)
 
 ```bash
-for name in big small; do
-  if [[ $name == big ]]; then model=("${big[@]}"); else model=("${small[@]}"); fi
-  sbatch part3/generate-ft-0-shot.sh "${model[@]}" --run_name final --split test
-  sbatch part3/generate-ft-0-shot-ood.sh "${model[@]}" --run_name final
-done
+model=("${big[@]}")
+final "$LR"
 ```
 
-**2c. Compare:** CV macro-F1 with ROPE, then test and OOD scores, then Pareto plots of macro-F1 against training GPU-hours and inference time.
+**2b. 0.5B: CV** (after 1d)
 
-#### Where the results are
+```bash
+LR_SMALL=1e-4   # replace: best from 1d
+model=("${small[@]}")
+final "$LR_SMALL"
+```
 
-* **Training:** `part3/lora-models/emotion/by-prompt/prompt1/class_name/runs/<run name>/<tuning or cv>/<model>-fold-<N>/` contains the adapter, `cost.json`, `meta_data.json` and the losses in `trainer_log_history.json`.
-* **Predictions:** the usual directory plus `run-<run name>/`, then `tuning/`, `test/` or `ood/` (nothing for `cv`). For `test` and `ood`, the number in the file name is the adapter's fold.
-* **Inference cost:** a `cost_*.json` file next to each predictions file. `generate.py` now writes it for every run, including 0-shot and few-shot.
+**2c. Test (once) and OOD** (after 2a and 2b finish). Each job runs all 5 adapters.
 
-Training time, GPU-hours and energy leave out model loading, evaluation and FLOP counting. Inference measurements include retries but not model loading. Training FLOPs are an estimate: the average per padded token over four batches, multiplied by all padded tokens.
+```bash
+sbatch part3/generate-ft-0-shot.sh "${big[@]}" --run_name final --split test
+sbatch part3/generate-ft-0-shot-ood.sh "${big[@]}" --run_name final
+sbatch part3/generate-ft-0-shot.sh "${small[@]}" --run_name final --split test
+sbatch part3/generate-ft-0-shot-ood.sh "${small[@]}" --run_name final
+```
+
+**2d. Compare**
+
+* CV macro-F1 with ROPE: zero-shot, few-shot, 0.5B and 4B
+* Test macro-F1 against Projects 1 and 2
+* OOD macro-F1
+* Pareto plots: macro-F1 against training GPU-hours and inference time
+
+### Training files
+
+`part3/lora-models/emotion/by-prompt/prompt1/class_name/runs/<run name>/<tuning|cv>/<model>-fold-<N>/` contains:
+
+* `lora-adapter/`
+* `cost.json`: excludes loading, evaluation and FLOP counting. FLOPs are estimated from 4 batches.
+* `trainer_log_history.json`: losses
+* `meta_data.json`: settings
+
+In `test/` and `ood/`, the number in a prediction file name is the adapter's fold. Inference cost includes retries but not loading.
+
+### Other fine-tuning runs
+
+Runs without a name can also use other prompts or demonstrations. Use the same options for training and evaluation. Demonstrations come from the fold's training data and are not used as training targets. To use an adapter with other prompt settings, set `ADAPTER_PATH` to the folder that contains its `<model>-fold-<N>` folders.
+
+```bash
+options=(--emotions --model_name qwen-0.5b-instruct --prompt prompt2 --answer_format class_name --num_examples_per_class 2)
+job_id=$(sbatch --parsable part3/fine-tuning.sh "${options[@]}")
+sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot.sh "${options[@]}"
+sbatch --dependency="afterok:${job_id}" part3/generate-ft-0-shot-ood.sh "${options[@]}"   # fold 0 adapter only
+
+# Few-shot generation and fine-tuning with the same options
+bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
+```
+
+
+## Get to Work 4: robustness
+
+### OOD (GoEmotions)
+
+Fine-tuned models: see 2c. Use `--num_examples_per_class 0` for zero-shot.
+
+```bash
+sbatch part3/generate-few-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --num_examples_per_class 0
+sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
+```
+
+### Paraphrases
+
+Creates the paraphrases, then classifies them. Demonstrations come from the original training fold. Fine-tuned adapters are not supported yet.
+
+```bash
+job_id=$(sbatch --parsable part3/paraphrase.sh --emotions)
+sbatch --dependency="afterok:${job_id}" part3/generate-0-shot-paraphrases.sh --emotions --prompt prompt1 --answer_format class_name --num_examples_per_class 2
+```
+
+### Still to do
+
+* Paraphrases with the fine-tuned models
+* Check the paraphrase quality
+* One more stress test (e.g. typos or negation)
+* What can LLMs do that the earlier models probably could not?
+* Get to Work 5: choose one idea and explain why it should work
