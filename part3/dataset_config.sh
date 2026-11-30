@@ -5,11 +5,13 @@
 #     sbatch part3/<script>.sh              # AG News  (tutorial): part3/utils,  part3/data
 #     sbatch part3/<script>.sh --emotions   # emotion  (project):  part3/utils2, part3/data/emotion
 #     sbatch part3/generate-few-shot.sh --emotions --model_name google/gemma-3-1b-it
+#     sbatch part3/generate-0-shot.sh --emotions --temperature 0.7   # sample instead of greedy decoding
 # Create the datasets first with: python part3/create_datasets.py [--emotions]
 
 PROMPT_KEY=""
 ANSWER_FORMAT=letter
 NUM_EXAMPLES_PER_CLASS="${DEFAULT_EXAMPLES_PER_CLASS:-0}"
+TEMPERATURE=""   # empty = greedy decoding
 CLASSIFICATION_FLAGS=false
 EMOTIONS=false
 requested_adapter_path="${ADAPTER_PATH:-}"
@@ -43,6 +45,15 @@ while (( $# )); do
         letter|class_name) ANSWER_FORMAT="$2" ;;
         *) echo "--answer_format expects letter or class_name" >&2; exit 1 ;;
       esac
+      shift 2
+      ;;
+    --temperature)
+      CLASSIFICATION_FLAGS=true
+      if [[ ! "${2:-}" =~ ^[0-9]+([.][0-9]+)?$ || ! "${2:-}" =~ [1-9] ]]; then
+        echo "--temperature requires a positive number, e.g. 0.7 (omit it for greedy decoding)" >&2
+        exit 1
+      fi
+      TEMPERATURE="$2"
       shift 2
       ;;
     --model_name)
@@ -116,13 +127,25 @@ if [[ -n "$variant" || "$NUM_EXAMPLES_PER_CLASS" != 0 ]]; then
 fi
 ADAPTER_PATH="${requested_adapter_path:-$ADAPTER_PATH}"
 
+# Temperature only affects generation. Fine-tuning accepts the flag, so both jobs can share
+# the same options, but ignores it: the trained adapter does not depend on it.
+if [[ -n "$TEMPERATURE" ]]; then
+  if [[ "${TRAINING_ONLY:-false}" == true ]]; then
+    echo "Note: --temperature does not affect fine-tuning and is ignored."
+  else
+    UTILS_DIR="part3/utils2"
+    TASK_ARGS+=(--temperature "$TEMPERATURE")
+  fi
+fi
+
 if [[ ! -d "${UTILS_DIR}" ]]; then
   echo "${UTILS_DIR} not found: submit the job from the repository root"; exit 1
 fi
 prediction_directory() {
   python3 part3/utils2/model_names.py "$MODEL_NAME" "$INSTRUCTION_TYPE" \
     --dataset "$DATASET" --answer_format "$ANSWER_FORMAT" --prompt "$PROMPT_KEY" \
-    --num_examples_per_class "$NUM_EXAMPLES_PER_CLASS" "$@"
+    --num_examples_per_class "$NUM_EXAMPLES_PER_CLASS" \
+    ${TEMPERATURE:+--temperature "$TEMPERATURE"} "$@"
 }
 
 echo "Dataset: ${DATASET} | utils: ${UTILS_DIR} | data: ${DATA_DIR}"
