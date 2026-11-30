@@ -213,3 +213,7 @@ An unparseable answer is retried up to three times. Temperature runs retry at th
 The saved greedy files only have the final answer, so the notebook compares first-pass rates with temperature 0.3 instead. To see the counts in the job logs, run this from the directory where the jobs were submitted:
 
 grep -E "temperature .*batch size|unparseable" slurm-*.out
+
+
+tail -n 20 -F slurm-{29872894,29872895,29872896,29872898}.out
+tail -n 20 -F slurm-29872894.out
