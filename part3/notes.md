@@ -194,13 +194,13 @@ sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_f
 
 #----
 
-sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 0.3
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.3
 
-sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 0.7
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 0.7
 
-sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 1.0
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.0
 
-sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --answer_format class_name --prompt prompt1 --temperature 1.5
+sbatch part3/generate-0-shot.sh --emotions --model_name Qwen/Qwen3-4B --answer_format class_name --prompt prompt1 --temperature 1.5
 
 
 #### Unparseable answers
