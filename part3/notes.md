@@ -142,7 +142,7 @@ The notebook reads these folders in `part3/predictions/0-shot/class_names/`:
 
 ## Get to Work 2 and 3: fine-tuning
 
-LoRA on the attention layers (Q/K/V/O), `prompt1`, class names, no demonstrations, batch size 16. The loss only covers the answer, so do not compare with adapters trained before this change.
+**Qwen2.5-0.5B only** (`qwen-0.5b-instruct`). LoRA on the attention layers (Q/K/V/O), `prompt1`, class names, no demonstrations, batch size 16. The loss only covers the answer, so do not compare with adapters trained before this change.
 
 | Data | Use |
 | --- | --- |
@@ -151,6 +151,8 @@ LoRA on the attention layers (Q/K/V/O), `prompt1`, class names, no demonstration
 | test set | Once, at the end |
 | OOD | Final robustness check |
 | devtest | Error analysis only |
+
+**Overlap:** the tuning texts are also validation texts in folds 1–4, so CV scores may be slightly optimistic. Fold 0's validation texts and the test set are not used for tuning. No final adapter trains on its own validation texts.
 
 ### Options
 
@@ -186,12 +188,11 @@ uv pip install nvidia-ml-py   # optional, records GPU energy; reinstall after ea
 
 ### Helpers (run in every new terminal)
 
-Also set any of `LR`, `R`, `EPOCHS` and `LR_SMALL` that you have already chosen.
+Also set any of `LR`, `R` and `EPOCHS` that you have already chosen.
 
 ```bash
 BS=16
-big=(--emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name)
-small=(--emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name)
+model=(--emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name)
 
 # tune RUN_NAME TRAINING_OPTIONS...: train on the tuning split, then predict
 tune() {
@@ -200,12 +201,12 @@ tune() {
   sbatch --dependency="afterok:${job}" part3/generate-ft-0-shot.sh "${model[@]}" --split tuning --run_name "$name"
 }
 
-# final LEARNING_RATE: train the 5 CV folds, then predict
+# final: train the 5 CV folds with LR, R and EPOCHS, then predict
 final() {
   local jobs="" job fold
   for fold in 0 1 2 3 4; do
     job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --run_name final --split cv --fold "$fold" \
-      --train_batch_size "$BS" --learning_rate "$1" --lora_r "$R" --num_train_epochs "$EPOCHS") || return
+      --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --num_train_epochs "$EPOCHS") || return
     jobs="${jobs}:${job}"
   done
   sbatch --dependency="afterok${jobs}" part3/generate-ft-0-shot.sh "${model[@]}" --run_name final
@@ -216,7 +217,14 @@ final() {
 
 Ignore F1. In `cost.json`, check for no `flops_error`, `lora_vs_forward` ≈ 2 and `full_vs_forward` ≈ 3.
 
-**4B: done, do not rerun** (A100 40 GB, 50 steps)
+```bash
+tune profile-bs16 --train_batch_size 16 --max_steps 50
+sbatch part3/fine-tuning.sh "${model[@]}" --split tuning --run_name profile-bs64 --train_batch_size 64 --max_steps 50
+```
+
+Use batch size 16 unless 64 is much faster. If you change it, set `BS` before Stage 1 and keep it fixed.
+
+**Why not 4B?** Cost. Its accuracy after fine-tuning was not tested. 4B profile (A100 40 GB, 50 steps, do not rerun):
 
 | | Result |
 | --- | --- |
@@ -225,97 +233,81 @@ Ignore F1. In `cost.json`, check for no `flops_error`, `lora_vs_forward` ≈ 2 a
 | FLOPs vs a forward pass | LoRA 2.01×, full fine-tuning 3.01× |
 | Generation | About 125 texts/s, 0/2784 invalid |
 
-**0.5B: must pass before 1d**
-
-```bash
-model=("${small[@]}")
-tune profile-bs16 --train_batch_size 16 --max_steps 50
-```
-
 ### Stage 1: choose settings
 
 Choose by tuning macro-F1. If practically tied, choose the cheaper run. Run the steps in order; jobs within a step run in parallel. The values marked "replace" are placeholders.
 
-**1a. 4B learning rate**
+**1a. Learning rate**
 
 ```bash
-model=("${big[@]}")
 for lr in 5e-5 1e-4 2e-4; do
   tune "r8-lr${lr}-attn-ep1" --train_batch_size "$BS" --learning_rate "$lr"
 done
 ```
 
-**1b. 4B rank:** 32 vs 8 (from 1a)
+**1b. Rank:** 32 vs 8 (from 1a)
 
 ```bash
 LR=1e-4   # replace: best from 1a
-model=("${big[@]}")
 tune "r32-lr${LR}-attn-ep1" --train_batch_size "$BS" --learning_rate "$LR" --lora_r 32
 ```
 
-**1c. 4B epochs:** 3 vs 1 (best run so far)
+**1c. Epochs:** 3 vs 1 (best run so far)
 
 ```bash
 R=8   # replace: best from 1b
-model=("${big[@]}")
 tune "r${R}-lr${LR}-attn-ep3" --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --num_train_epochs 3
 ```
 
-**1d. 0.5B learning rate:** rank and epochs from 4B
-
-```bash
-EPOCHS=1   # replace: best from 1c
-model=("${small[@]}")
-for lr in 5e-5 1e-4 2e-4; do
-  tune "r${R}-lr${lr}-attn-ep${EPOCHS}" --train_batch_size "$BS" --learning_rate "$lr" --lora_r "$R" --num_train_epochs "$EPOCHS"
-done
-```
-
-**Score a run:** change `model` and `run`
+**Score a run:** change `run`
 
 ```python
 from part3.utils2.eval_analysis_utils import evaluate_predictions
 from part3.utils2.model_names import prediction_directory
 
-model, run = "Qwen/Qwen3-4B", "r8-lr1e-4-attn-ep1"   # 0.5B: "qwen-0.5b-instruct"
+model, run = "qwen-0.5b-instruct", "r8-lr1e-4-attn-ep1"
 path = prediction_directory("part3/predictions", model, "0-shot", dataset="emotion", answer_format="class_name",
                             prompt="prompt1", split="tuning", use_adapter=True, run_name=run)
 evaluate_predictions(path, model, "0-shot", labels=list(range(6)), use_adapter=True)
 ```
 
+For the final CV scores, use `run="final"` and `split=""`.
+
 ### Stage 2: final results
 
 Do not change settings based on these results.
 
-**2a. 4B: CV** (after 1c, can run alongside 1d)
+**2a. 5-fold CV**
 
 ```bash
-model=("${big[@]}")
-final "$LR"
+EPOCHS=1   # replace: best from 1c
+final
 ```
 
-**2b. 0.5B: CV** (after 1d)
+**2b. Test (once) and OOD** (after 2a finishes). Each job runs all 5 adapters.
 
 ```bash
-LR_SMALL=1e-4   # replace: best from 1d
-model=("${small[@]}")
-final "$LR_SMALL"
+sbatch part3/generate-ft-0-shot.sh "${model[@]}" --run_name final --split test
+sbatch part3/generate-ft-0-shot-ood.sh "${model[@]}" --run_name final
 ```
 
-**2c. Test (once) and OOD** (after 2a and 2b finish). Each job runs all 5 adapters.
+**2c. Optional: training randomness.** Fold 0 with two more seeds. Compare with fold 0 of `final` (seed 0). Report the spread separately: do not add these scores to the 5 CV folds.
 
 ```bash
-sbatch part3/generate-ft-0-shot.sh "${big[@]}" --run_name final --split test
-sbatch part3/generate-ft-0-shot-ood.sh "${big[@]}" --run_name final
-sbatch part3/generate-ft-0-shot.sh "${small[@]}" --run_name final --split test
-sbatch part3/generate-ft-0-shot-ood.sh "${small[@]}" --run_name final
+for seed in 1 2; do
+  job=$(sbatch --parsable part3/fine-tuning.sh "${model[@]}" --run_name "final-seed${seed}" --split cv --fold 0 \
+    --train_batch_size "$BS" --learning_rate "$LR" --lora_r "$R" --num_train_epochs "$EPOCHS" --train_seed "$seed") &&
+  sbatch --dependency="afterok:${job}" part3/generate-ft-0-shot.sh "${model[@]}" --run_name "final-seed${seed}" --fold 0
+done
 ```
 
 **2d. Compare**
 
-* CV macro-F1 with ROPE: zero-shot, few-shot, 0.5B and 4B
+* CV macro-F1 with ROPE (correlated t-test): 0.5B zero-shot, few-shot and LoRA. Also show fold 0 separately. Show all few-shot counts.
+* Extra reference: 4B zero-shot (different model and method)
 * Test macro-F1 against Projects 1 and 2
-* OOD macro-F1
+* Paired bootstrap on the test set, where both models have saved predictions: use the same resampled texts for both and take the macro-F1 difference (about 10,000 resamples, 95% interval). For LoRA, average the F1 of the 5 adapters in each resample. This measures uncertainty from the test texts, not from training.
+* OOD macro-F1: LoRA vs 0.5B zero-shot
 * Pareto plots: macro-F1 against training GPU-hours and inference time
 
 ### Training files
@@ -348,10 +340,16 @@ bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --nu
 
 ### OOD (GoEmotions)
 
-Fine-tuned models: see 2c. Use `--num_examples_per_class 0` for zero-shot.
+Fine-tuned model: see 2b. Use `--num_examples_per_class 0` for zero-shot.
 
 ```bash
+# 0.5B zero-shot: baseline for the fine-tuned model
+sbatch part3/generate-few-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --num_examples_per_class 0
+
+# Optional: 4B zero-shot as an extra reference
 sbatch part3/generate-few-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --num_examples_per_class 0
+
+# Few-shot example
 sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
 ```
 
@@ -366,7 +364,10 @@ sbatch --dependency="afterok:${job_id}" part3/generate-0-shot-paraphrases.sh --e
 
 ### Still to do
 
-* Paraphrases with the fine-tuned models
+* Add the fine-tuning results to `project.ipynb`
+* Time the zero-shot, few-shot and Project 1 and 2 models for the Pareto plots
+* Zero-shot predictions on the test set, if needed for the bootstrap (not supported by `generate-0-shot.sh` yet)
+* Paraphrases with the fine-tuned model (needs a change to `generate-0-shot-paraphrases.sh`)
 * Check the paraphrase quality
 * One more stress test (e.g. typos or negation)
 * What can LLMs do that the earlier models probably could not?
