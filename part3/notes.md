@@ -186,6 +186,36 @@ python part3/create_datasets.py --emotions --tuning_split   # only writes tuning
 uv pip install nvidia-ml-py   # optional, records GPU energy; reinstall after each uv sync
 ```
 
+### Run everything automatically
+
+After Setup, on the login node:
+
+```bash
+bash part3/run-finetuning.sh           # add --seeds for the optional seed runs (2c)
+```
+
+It submits all the jobs. Each one waits for the jobs it needs and picks its settings when it starts. Do not submit the manual commands below at the same time.
+
+| Jobs | What they do |
+| --- | --- |
+| `profile-16` | 50 training steps, predictions and a check of the FLOP ratios. Everything except `profile-64` waits for it. |
+| `profile-64` | Measurement only. It may run out of memory; nothing waits for it. |
+| `lr-*` | 3 learning rates. The highest tuning macro-F1 wins. |
+| `rank` | r=32. Must beat r=8 by more than 0.005, otherwise r=8. |
+| `epochs` | 3 epochs. Must beat 1 epoch by more than 0.005, otherwise 1. Saves the chosen settings. |
+| `final-0` to `final-4` | Train the 5 CV folds |
+| `evaluate` | CV, test and OOD predictions with all 5 adapters |
+| `seed-1`, `seed-2` | Only with `--seeds` |
+
+* The batch size is always 16.
+* Chosen settings and tuning scores: `part3/lora-models/emotion/selected-settings.json`
+* Progress: `squeue --me`
+* If a job fails, the jobs that need it are cancelled. Fix the problem, wait until no `ft05-` jobs are left, and run the script again. Finished runs are skipped. If their settings differ, the job stops.
+* The settings are in `finetune_step.py`. Learning rates are also listed in `run-finetuning.sh`.
+* Not included: the OOD zero-shot baseline (see Get to Work 4).
+
+The Helpers, Stage 1 and Stage 2 commands below are the manual version.
+
 ### Helpers (run in every new terminal)
 
 Also set any of `LR`, `R` and `EPOCHS` that you have already chosen.
