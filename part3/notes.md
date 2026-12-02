@@ -370,14 +370,14 @@ bash part3/sbatch.sh --emotions --prompt prompt2 --answer_format class_name --nu
 
 ### OOD (GoEmotions)
 
-Fine-tuned model: see 2b. Use `--num_examples_per_class 0` for zero-shot.
+Fine-tuned model: see 2b. Zero-shot uses `generate-0-shot-ood.sh` (10-minute default limit). It writes to the same folder as `generate-few-shot-ood.sh` with `--num_examples_per_class 0`, so run only one of the two.
 
 ```bash
 # 0.5B zero-shot: baseline for the fine-tuned model
-sbatch part3/generate-few-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --num_examples_per_class 0
+sbatch part3/generate-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name
 
 # Optional: 4B zero-shot as an extra reference
-sbatch part3/generate-few-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --num_examples_per_class 0
+sbatch --time=00:30:00 part3/generate-0-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name
 
 # Few-shot example
 sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
