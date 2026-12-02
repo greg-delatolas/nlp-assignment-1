@@ -385,20 +385,34 @@ sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_forma
 
 ### Paraphrases
 
-Creates the paraphrases, then classifies them. Demonstrations come from the original training fold. Fine-tuned adapters are not supported yet.
+600 texts (100 per emotion) from fold 0's validation texts, one DIPPER paraphrase each. The fine-tuned model uses the fold 0 adapter, which was not trained on them. Predictions for the original texts come from the saved fold 0 CV runs. Analysis: the paraphrase section of `project.ipynb`.
 
 ```bash
+# 1. Create the paraphrases (DIPPER uses the course cache in /projects/0/gusr0466/eilia; set HF_HOME if you cannot read it)
 job_id=$(sbatch --parsable part3/paraphrase.sh --emotions)
-sbatch --dependency="afterok:${job_id}" part3/generate-0-shot-paraphrases.sh --emotions --prompt prompt1 --answer_format class_name --num_examples_per_class 2
+
+# 2. Classify them (after step 1)
+dep=--dependency="afterok:${job_id}"
+sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name
+sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --num_examples_per_class 8
+sbatch "$dep" part3/generate-ft-0-shot-paraphrases.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --run_name final
+sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name   # optional
 ```
+
+`generate-ft-0-shot-paraphrases.sh` only takes `--run_name` (no `--split`, only `--fold 0`) and no demonstrations: the adapter was trained without them.
+
+**Human check** (after running the notebook's paraphrase cells once):
+
+1. The notebook creates `part3/annotations/paraphrase_practice.csv`, `paraphrase_check_A.csv` and `paraphrase_check_B.csv`. Existing files are never overwritten.
+2. Both annotators fill in the practice file, compare answers and agree on the rules (see the notebook).
+3. Each annotator fills in their own check file (60 pairs) without discussing it: `same_emotion` = yes / no / unsure, `fluent` = yes / no, `comment` optional.
+4. Commit the filled files and rerun the notebook cells: agreement, kappa, share of valid pairs and results for the valid pairs.
 
 ### Still to do
 
-* Add the fine-tuning results to `project.ipynb`
 * Time the zero-shot, few-shot and Project 1 and 2 models for the Pareto plots
 * Zero-shot predictions on the test set, if needed for the bootstrap (not supported by `generate-0-shot.sh` yet)
-* Paraphrases with the fine-tuned model (needs a change to `generate-0-shot-paraphrases.sh`)
-* Check the paraphrase quality
+* Paraphrases: run the commands above, do the human check, write the interpretation
 * One more stress test (e.g. typos or negation)
 * What can LLMs do that the earlier models probably could not?
 * Get to Work 5: choose one idea and explain why it should work
