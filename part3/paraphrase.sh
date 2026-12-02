@@ -26,10 +26,18 @@ OUTPUT_PATH="${DATA_DIR}/paraphrases"
 NUM_SAMPLES_PER_CLASS=100
 
 if [[ "${PARAPHRASE_MODEL}" == "DipperParaphraser" || "${PARAPHRASE_MODEL}" == "kalpeshk2011/dipper-paraphraser-xxl" ]]; then
-  export HF_HOME=${HF_HOME:-/projects/0/gusr0466/eilia/hf_cache}
-  export NLTK_DATA=${NLTK_DATA:-/projects/0/gusr0466/eilia/nltk_data}
   PARAPHRASE_MODEL="DipperParaphraser"
-  huggingface-cli download kalpeshk2011/dipper-paraphraser-xxl --max-workers 1
+  # Transformers loads the tokenizer and model into the user's configured Hub cache.
+  # DIPPER also needs the English sentence tokenizer for splitting the input.
+  python3 - <<'PY' || exit 1
+import nltk
+
+try:
+    nltk.data.find("tokenizers/punkt_tab/english/")
+except LookupError:
+    nltk.download("punkt_tab", raise_on_error=True)
+    nltk.data.find("tokenizers/punkt_tab/english/")
+PY
 fi
 
 echo "Starting paraphrasing"

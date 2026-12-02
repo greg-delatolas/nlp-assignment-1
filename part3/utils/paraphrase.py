@@ -5,16 +5,9 @@ import json
 import os
 import random
 
-import nltk
 from nltk.tokenize import sent_tokenize
 import torch
 from transformers import T5Tokenizer, T5ForConditionalGeneration
-
-# Prefer project NLTK data (home quota is full; ~/nltk_data/punkt_tab may be incomplete)
-_NLTK_DATA = os.environ.get("NLTK_DATA", "/projects/0/gusr0466/eilia/nltk_data")
-if _NLTK_DATA not in nltk.data.path:
-    nltk.data.path.insert(0, _NLTK_DATA)
-
 
 #This coding block for the DipperParaphraser class is borrowed by the authors of the original paper as the suggested
 #method to use their model. See https://huggingface.co/kalpeshk2011/dipper-paraphraser-xxl for more details.

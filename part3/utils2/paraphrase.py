@@ -17,11 +17,6 @@ else:
 #method to use their model. See https://huggingface.co/kalpeshk2011/dipper-paraphraser-xxl for more details.
 class DipperParaphraser(object):
     def __init__(self, model="kalpeshk2011/dipper-paraphraser-xxl", verbose=True):
-        import nltk
-
-        nltk_data = os.environ.get("NLTK_DATA", "/projects/0/gusr0466/eilia/nltk_data")
-        if nltk_data not in nltk.data.path:
-            nltk.data.path.insert(0, nltk_data)
         time1 = time.time()
         self.tokenizer = T5Tokenizer.from_pretrained('google/t5-v1_1-xxl')
         self.model = T5ForConditionalGeneration.from_pretrained(model, device_map="auto", torch_dtype=torch.float16)
