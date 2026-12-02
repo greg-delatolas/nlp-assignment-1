@@ -7,6 +7,8 @@
 *.DS_Store
 *.out
 *.png
+*.jinja
+*.safetensors
 
 # local experiment outputs (models, tables, figures, caches, optuna study)
 results/
