@@ -388,7 +388,7 @@ sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_forma
 600 texts (100 per emotion) from fold 0's validation texts, one DIPPER paraphrase each. The fine-tuned model uses the fold 0 adapter, which was not trained on them. Predictions for the original texts come from the saved fold 0 CV runs. Analysis: the paraphrase section of `project.ipynb`.
 
 ```bash
-# 1. Create the paraphrases (DIPPER uses the course cache in /projects/0/gusr0466/eilia; set HF_HOME if you cannot read it)
+# 1. Create the paraphrases (DIPPER uses your Hugging Face cache; HF_HOME can point to a writable cache)
 job_id=$(sbatch --parsable part3/paraphrase.sh --emotions)
 
 # 2. Classify them (after step 1)
