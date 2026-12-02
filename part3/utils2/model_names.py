@@ -83,7 +83,7 @@ if __name__ == "__main__":
     parser.add_argument("--answer_format", choices=("letter", "class_name"), default="letter")
     parser.add_argument("--prompt", default="")
     parser.add_argument("--num_examples_per_class", type=int, default=1)
-    parser.add_argument("--split", choices=("ood", "paraphrases", "tuning", "test"), default="")
+    parser.add_argument("--split", choices=("ood", "ood_normalised", "paraphrases", "tuning", "test"), default="")
     parser.add_argument("--use_adapter", action="store_true")
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--run_name", default="")

@@ -17,6 +17,7 @@ fi
 
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
 USES_ADAPTER=true
+OOD_SCRIPT=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
@@ -31,8 +32,12 @@ if [[ -n "$RUN_NAME" || -n "$FOLD" ]]; then
   FOLD_ARGS+=(--adapter_folds ${FOLD:-0 1 2 3 4})
 fi
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct-ft-lora}"
-INPUT_OOD_PATH="${DATA_DIR}/ood_set.pkl"
-OUTPUT_OOD_PATH=$(prediction_directory --split ood --use_adapter) || exit 1
+INPUT_OOD_PATH="${DATA_DIR}/${OOD_FILE}"
+if [[ ! -f "$INPUT_OOD_PATH" ]]; then
+  echo "${INPUT_OOD_PATH} not found (normalised texts: python part3/create_datasets.py --emotions --normalised_ood)" >&2
+  exit 1
+fi
+OUTPUT_OOD_PATH=$(prediction_directory --split "${OOD_SPLIT}" --use_adapter) || exit 1
 
 echo "Executing python script"
 

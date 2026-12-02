@@ -10,6 +10,8 @@
 #     --run_name NAME            name of the run; keeps its adapters and predictions apart
 #     --split tuning|cv|test     data to use (default: cv). Training accepts tuning and cv
 #     --fold N                   train or evaluate one fold only
+# OOD scripts only:
+#     --normalised_ood           use ood_set_normalised.pkl (results go to ood_normalised/)
 #   Training settings, which need --run_name and which evaluation ignores:
 #     --learning_rate X  --lora_r N  --lora_targets attention|attention-mlp  --num_train_epochs N
 #     --train_batch_size N  --train_seed N  --max_steps N  --gradient_checkpointing
@@ -28,6 +30,8 @@ FT_FLAGS=false      # --run_name, --split, --fold or a training setting was give
 TRAIN_FLAGS=false   # a training setting was given
 TRAIN_BATCH_SIZE=64
 TRAIN_ARGS=()
+OOD_FILE=ood_set.pkl
+OOD_SPLIT=ood
 requested_adapter_path="${ADAPTER_PATH:-}"
 while (( $# )); do
   case "$1" in
@@ -145,6 +149,15 @@ while (( $# )); do
       esac
       TRAIN_FLAGS=true
       shift 2
+      ;;
+    --normalised_ood)
+      if [[ "${OOD_SCRIPT:-false}" != true ]]; then
+        echo "--normalised_ood only works with the OOD scripts" >&2
+        exit 1
+      fi
+      OOD_FILE=ood_set_normalised.pkl
+      OOD_SPLIT=ood_normalised
+      shift
       ;;
     --gradient_checkpointing)
       TRAIN_FLAGS=true

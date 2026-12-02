@@ -4,6 +4,7 @@ Usage (from the repository root):
     python part3/create_datasets.py              # AG News  -> part3/data/          (tutorial)
     python part3/create_datasets.py --emotions   # emotion  -> part3/data/emotion/  (project)
     python part3/create_datasets.py --emotions --tuning_split   # only add tuning_set.pkl (see below)
+    python part3/create_datasets.py --emotions --normalised_ood # only add ood_set_normalised.pkl (see below)
 
 Every pickle has the layout the utils scripts expect:
     [ {fold: {"training": [(text, label), ...], "validation": [(text, label), ...]}, ...} ]
@@ -21,12 +22,17 @@ Emotion (dair-ai/emotion, same pool/devtest as part2/project.ipynb):
 Fine-tuning hyperparameters (--tuning_split reads the saved CV folds and never changes them):
     tuning_set.pkl             fold 0 = stratified 80/20 split of CV fold 0's *training* texts, so
                                fold 0's validation texts are not used to choose hyperparameters
+
+OOD texts in the style of the training texts (--normalised_ood reads ood_set.pkl and never changes it):
+    ood_set_normalised.pkl     same examples and labels, normalised with normalise_like_emotion()
 """
 import argparse
 import os
 import pickle
 import sys
 from pathlib import Path
+
+import re
 
 import numpy as np
 from datasets import concatenate_datasets, load_dataset
@@ -115,6 +121,29 @@ def create_emotion(out_dir, num_folds, seeds, devtest_per_class, devtest_seed):
     save([{0: {"training": ood_train, "validation": ood_test}}], out_dir / "ood_set.pkl")
 
 
+def normalise_like_emotion(text):
+    """Write a text in the style of dair-ai/emotion: lowercase, no apostrophes ("don't" -> "dont"),
+    no other punctuation or emoji, and no GoEmotions placeholders such as [NAME]."""
+    text = re.sub(r"\[(name|religion)\]", " ", text.lower())
+    text = re.sub(r"['\u2019]", "", text)
+    text = re.sub(r"[^\w\s]|_", " ", text)
+    return " ".join(text.split())
+
+
+def create_normalised_ood(out_dir):
+    path = out_dir / "ood_set.pkl"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: create the datasets first (run without --normalised_ood)")
+    with open(path, "rb") as f:
+        sets = pickle.load(f)
+    fold = sets[0][0]
+    normalised = {part: [(normalise_like_emotion(text), label) for text, label in fold[part]]
+                  for part in ("training", "validation")}
+    save([{0: normalised}], out_dir / "ood_set_normalised.pkl")
+    for (raw, _), (clean, _) in list(zip(fold["validation"], normalised["validation"]))[:3]:
+        print(f"  {raw!r}\n  -> {clean!r}")
+
+
 def create_tuning_split(out_dir, validation_fraction=0.2, seed=0):
     cv_path = out_dir / "cross_validation_sets.pkl"
     if not cv_path.exists():
@@ -138,9 +167,13 @@ if __name__ == "__main__":
     parser.add_argument("--devtest_seed", type=int, default=0, help="emotion only (part2 used 0)")
     parser.add_argument("--tuning_split", action="store_true",
                         help="only create tuning_set.pkl from the existing CV folds")
+    parser.add_argument("--normalised_ood", action="store_true",
+                        help="only create ood_set_normalised.pkl from the existing OOD set")
     args = parser.parse_args()
 
-    if args.tuning_split:
+    if args.normalised_ood:
+        create_normalised_ood(PART3_DIR / "data" / "emotion" if args.emotions else PART3_DIR / "data")
+    elif args.tuning_split:
         create_tuning_split(PART3_DIR / "data" / "emotion" if args.emotions else PART3_DIR / "data")
     elif args.emotions:
         create_emotion(PART3_DIR / "data" / "emotion", args.num_folds, args.seeds,

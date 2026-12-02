@@ -383,6 +383,28 @@ sbatch --time=00:30:00 part3/generate-0-shot-ood.sh --emotions --model_name Qwen
 sbatch part3/generate-few-shot-ood.sh --emotions --prompt prompt2 --answer_format class_name --num_examples_per_class 2
 ```
 
+### Earlier models (Projects 1 and 2) on OOD
+
+Best Project 1 model (`indicator__logistic`, majority vote of 5 folds) and Project 2 model (`lstm_bi_l2`, 9 models) on the test set and on the raw and normalised OOD texts. Analysis: the domain-shift section of `project.ipynb`.
+
+```bash
+# 1. Normalised OOD texts (lowercase, no punctuation or [NAME]), once, on the cluster
+python part3/create_datasets.py --emotions --normalised_ood
+
+# 2. Earlier models, on the computer that has part1/results, part2/results and the GloVe Twitter 50d file.
+#    Copy part3/data/emotion/ood_set.pkl and ood_set_normalised.pkl there first.
+python part3/earlier_models.py
+#    Then copy part3/predictions/earlier/ to the cluster (or wherever the notebook runs).
+
+# 3. LLMs on the normalised OOD texts (on the cluster)
+sbatch part3/generate-ft-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --run_name final --normalised_ood
+sbatch part3/generate-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --normalised_ood
+sbatch --time=00:30:00 part3/generate-0-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --normalised_ood   # optional
+```
+
+* `earlier_models.py` rebuilds the Project 1 tokenizer and the Project 2 vocabulary, then checks every model against its saved test score (0.8095 for Project 1, `part2/results/tables/best_lstm_test_scores.csv` for Project 2). If a score does not match, nothing is saved. Options: `--part1_results`, `--part2_dir`, `--part2_scores`, `--glove`, `--only project1|project2`.
+* `--normalised_ood` works with the three OOD scripts and writes to `ood_normalised/`, so raw OOD results are kept.
+
 ### Paraphrases
 
 600 texts (100 per emotion) from fold 0's validation texts, one DIPPER paraphrase each. The fine-tuned model uses the fold 0 adapter, which was not trained on them. Predictions for the original texts come from the saved fold 0 CV runs. Analysis: the paraphrase section of `project.ipynb`.
@@ -414,5 +436,5 @@ sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name Qwen/
 * Zero-shot predictions on the test set, if needed for the bootstrap (not supported by `generate-0-shot.sh` yet)
 * Paraphrases: run the commands above, do the human check, write the interpretation
 * One more stress test (e.g. typos or negation)
-* What can LLMs do that the earlier models probably could not?
+* Earlier models on OOD: run the commands above, then write what LLMs do that the earlier models probably could not
 * Get to Work 5: choose one idea and explain why it should work
