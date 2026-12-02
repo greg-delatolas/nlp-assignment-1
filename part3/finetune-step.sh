@@ -8,8 +8,12 @@
 
 # One step of the fine-tuning pipeline. Submit all steps with: bash part3/run-finetuning.sh
 
-PROJECT_HOME=/home/scur0726/nlp1/nlp-assignment-1
+# Run from the repository root: the folder the job was submitted from (the current folder outside Slurm)
+PROJECT_HOME="${SLURM_SUBMIT_DIR:-$PWD}"
 cd "${PROJECT_HOME}" || { echo "Cannot cd to ${PROJECT_HOME}"; exit 1; }
+if [[ ! -f part3/dataset_config.sh ]]; then
+  echo "Submit this job from the repository root (submitted from ${PROJECT_HOME})"; exit 1
+fi
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
 
 python3 part3/finetune_step.py "$@"
