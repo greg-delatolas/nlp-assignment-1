@@ -394,7 +394,8 @@ python part3/create_datasets.py --emotions --normalised_ood
 # 2. Submit from the repository root with part1/results, part2/results and the GloVe Twitter 50d file accessible to the job.
 sbatch part3/earlier-models.sh
 
-# 3. LLMs on the normalised OOD texts (on the cluster)
+# 3. Qwen zero-shot on the official Twitter test split and LLMs on normalised OOD texts
+sbatch part3/generate-0-shot.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --split test
 sbatch part3/generate-ft-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --run_name final --normalised_ood
 sbatch part3/generate-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --normalised_ood
 sbatch --time=00:30:00 part3/generate-0-shot-ood.sh --emotions --model_name Qwen/Qwen3-4B --prompt prompt1 --answer_format class_name --normalised_ood   # optional
@@ -431,7 +432,6 @@ sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name Qwen/
 ### Still to do
 
 * Time the zero-shot, few-shot and Project 1 and 2 models for the Pareto plots
-* Zero-shot predictions on the test set, if needed for the bootstrap (not supported by `generate-0-shot.sh` yet)
 * Paraphrases: run the commands above, do the human check, write the interpretation
 * One more stress test (e.g. typos or negation)
 * Earlier models on OOD: run the commands above, then write what LLMs do that the earlier models probably could not

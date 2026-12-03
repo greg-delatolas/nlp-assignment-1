@@ -6,6 +6,7 @@
 #     sbatch part3/<script>.sh --emotions   # emotion  (project):  part3/utils2, part3/data/emotion
 #     sbatch part3/generate-few-shot.sh --emotions --model_name google/gemma-3-1b-it
 #     sbatch part3/generate-0-shot.sh --emotions --temperature 0.7   # sample instead of greedy decoding
+#     sbatch part3/generate-0-shot.sh --emotions --split test        # official emotion test tweets
 # Fine-tuning (fine-tuning.sh and generate-ft-*.sh only):
 #     --run_name NAME            name of the run; keeps its adapters and predictions apart
 #     --split tuning|cv|test     data to use (default: cv). Training accepts tuning and cv
@@ -96,7 +97,14 @@ while (( $# )); do
         tuning|cv|test) SPLIT="$2" ;;
         *) echo "--split expects tuning, cv or test" >&2; exit 1 ;;
       esac
-      FT_FLAGS=true
+      if [[ "${ID_GENERATION:-false}" == true ]]; then
+        if [[ "$SPLIT" == tuning ]]; then
+          echo "generate-0-shot.sh accepts --split cv or test" >&2
+          exit 1
+        fi
+      else
+        FT_FLAGS=true
+      fi
       shift 2
       ;;
     --fold)

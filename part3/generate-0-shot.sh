@@ -16,12 +16,22 @@ if [[ ! -f part3/dataset_config.sh ]]; then
 fi
 
 source "${PROJECT_HOME}/.venv/bin/activate" || exit 1
+ID_GENERATION=true
 source part3/dataset_config.sh "$@" || { echo "Could not load part3/dataset_config.sh (did you git pull?)"; exit 1; }
 
 #Change the directories to correspond to the ones you have saved the project and data
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct}"
 INPUT_ID_PATH="${DATA_DIR}/cross_validation_sets.pkl"
-OUTPUT_ID_PATH=$(prediction_directory) || exit 1
+SPLIT_ARGS=()
+if [[ "$SPLIT" == test ]]; then
+  INPUT_ID_PATH="${DATA_DIR}/test_set.pkl"
+  if [[ ! -f "$INPUT_ID_PATH" ]]; then
+    echo "Missing test set: ${INPUT_ID_PATH}" >&2
+    exit 1
+  fi
+  SPLIT_ARGS=(--split test)
+fi
+OUTPUT_ID_PATH=$(prediction_directory "${SPLIT_ARGS[@]}") || exit 1
 
 echo "Executing python script"
 #Generating the in-distribution predictions
