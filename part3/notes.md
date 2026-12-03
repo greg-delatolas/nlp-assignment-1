@@ -391,10 +391,8 @@ Best Project 1 model (`indicator__logistic`, majority vote of 5 folds) and Proje
 # 1. Normalised OOD texts (lowercase, no punctuation or [NAME]), once, on the cluster
 python part3/create_datasets.py --emotions --normalised_ood
 
-# 2. Earlier models, on the computer that has part1/results, part2/results and the GloVe Twitter 50d file.
-#    Copy part3/data/emotion/ood_set.pkl and ood_set_normalised.pkl there first.
-python part3/earlier_models.py
-#    Then copy part3/predictions/earlier/ to the cluster (or wherever the notebook runs).
+# 2. Submit from the repository root with part1/results, part2/results and the GloVe Twitter 50d file accessible to the job.
+sbatch part3/earlier-models.sh
 
 # 3. LLMs on the normalised OOD texts (on the cluster)
 sbatch part3/generate-ft-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --run_name final --normalised_ood
