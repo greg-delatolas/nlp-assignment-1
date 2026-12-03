@@ -13,6 +13,7 @@
 #     --fold N                   train or evaluate one fold only
 # OOD scripts only:
 #     --normalised_ood           use ood_set_normalised.pkl (results go to ood_normalised/)
+#     --typos 10|20|40           use test_typos_<N>.pkl, the test set with typos (results go to typos_<N>/)
 #   Training settings, which need --run_name and which evaluation ignores:
 #     --learning_rate X  --lora_r N  --lora_targets attention|attention-mlp  --num_train_epochs N
 #     --train_batch_size N  --train_seed N  --max_steps N  --gradient_checkpointing
@@ -166,6 +167,19 @@ while (( $# )); do
       OOD_FILE=ood_set_normalised.pkl
       OOD_SPLIT=ood_normalised
       shift
+      ;;
+    --typos)
+      if [[ "${OOD_SCRIPT:-false}" != true ]]; then
+        echo "--typos only works with the OOD scripts" >&2
+        exit 1
+      fi
+      case "${2:-}" in
+        10|20|40) ;;
+        *) echo "--typos expects 10, 20 or 40" >&2; exit 1 ;;
+      esac
+      OOD_FILE="test_typos_$2.pkl"
+      OOD_SPLIT="typos_$2"
+      shift 2
       ;;
     --gradient_checkpointing)
       TRAIN_FLAGS=true

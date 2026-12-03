@@ -5,6 +5,7 @@ Usage (from the repository root):
     python part3/create_datasets.py --emotions   # emotion  -> part3/data/emotion/  (project)
     python part3/create_datasets.py --emotions --tuning_split   # only add tuning_set.pkl (see below)
     python part3/create_datasets.py --emotions --normalised_ood # only add ood_set_normalised.pkl (see below)
+    python part3/create_datasets.py --emotions --typos          # only add test_typos_*.pkl (see below)
 
 Every pickle has the layout the utils scripts expect:
     [ {fold: {"training": [(text, label), ...], "validation": [(text, label), ...]}, ...} ]
@@ -25,6 +26,10 @@ Fine-tuning hyperparameters (--tuning_split reads the saved CV folds and never c
 
 OOD texts in the style of the training texts (--normalised_ood reads ood_set.pkl and never changes it):
     ood_set_normalised.pkl     same examples and labels, normalised with normalise_like_emotion()
+
+Typo stress test (--typos reads test_set.pkl and never changes it):
+    test_typos_10.pkl, _20, _40   the test texts with a typo in about 10/20/40% of the words of 3+ letters,
+                                  same labels and order; the typos of a lower rate are kept at higher rates
 """
 import argparse
 import os
@@ -144,6 +149,79 @@ def create_normalised_ood(out_dir):
         print(f"  {raw!r}\n  -> {clean!r}")
 
 
+TYPO_RATES = (10, 20, 40)   # percent of the words of 3+ letters that get one typo
+KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+KEYBOARD_ROW_OFFSETS = (0.0, 0.25, 0.75)
+
+
+def keyboard_neighbours():
+    """Letters next to each letter on a QWERTY keyboard (same row and the rows above and below)."""
+    position = {c: (r, i + KEYBOARD_ROW_OFFSETS[r]) for r, row in enumerate(KEYBOARD_ROWS) for i, c in enumerate(row)}
+    return {a: [b for b, (rb, xb) in position.items() if b != a and abs(rb - ra) <= 1 and abs(xb - xa) <= 1]
+            for a, (ra, xa) in position.items()}
+
+
+NEIGHBOURS = keyboard_neighbours()
+
+
+def apply_typo(word, draws):
+    """One typo, never on the first letter. draws: 3 numbers in [0, 1) that choose the edit, place and key."""
+    edit, place, key = draws
+    kind = ("swap", "delete", "substitute", "insert")[int(edit * 4)]
+    if kind == "swap":
+        # Swap two adjacent different letters after the first (feel -> fele); otherwise substitute
+        options = [i for i in range(1, len(word) - 1) if word[i] != word[i + 1]]
+        if options:
+            i = options[int(place * len(options))]
+            return word[:i] + word[i + 1] + word[i] + word[i + 2:]
+        kind = "substitute"
+    i = 1 + int(place * (len(word) - 1))
+    neighbours = NEIGHBOURS.get(word[i])
+    if kind == "delete" or not neighbours:
+        return word[:i] + word[i + 1:]
+    new = neighbours[int(key * len(neighbours))]
+    if kind == "substitute":
+        return word[:i] + new + word[i + 1:]
+    return word[:i + 1] + new + word[i + 1:]   # insert a neighbouring key after letter i
+
+
+def add_typos(texts, rates, seed=0):
+    """{rate: noisy texts}. Every word gets the same random numbers at every rate, and gets a typo when its
+    first number is below rate/100, so the typos of a lower rate are kept at higher rates."""
+    rng = np.random.default_rng(seed)
+    noisy = {rate: [] for rate in rates}
+    for text in texts:
+        words = text.split()
+        draws = rng.random((len(words), 4))
+        for rate in rates:
+            noisy[rate].append(" ".join(
+                apply_typo(w, d[1:]) if len(w) >= 3 and w.isalpha() and d[0] < rate / 100 else w
+                for w, d in zip(words, draws)))
+    return noisy
+
+
+def create_typo_sets(out_dir, rates=TYPO_RATES, seed=0):
+    path = out_dir / "test_set.pkl"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: create the datasets first (run without --typos)")
+    with open(path, "rb") as f:
+        fold = pickle.load(f)[0][0]
+    texts = [t for t, _ in fold["validation"]]
+    labels = [l for _, l in fold["validation"]]
+    for rate, noisy in add_typos(texts, rates, seed).items():
+        eligible = changed = 0
+        for clean, new in zip(texts, noisy):
+            for a, b in zip(clean.split(), new.split()):
+                eligible += len(a) >= 3 and a.isalpha()
+                changed += a != b
+        print(f"{rate}%: {changed}/{eligible} words of 3+ letters changed ({changed / eligible:.1%})")
+        save([{0: {"training": fold["training"], "validation": list(zip(noisy, labels))}}],
+             out_dir / f"test_typos_{rate}.pkl")
+        if rate == rates[-1]:
+            for clean, new in list(zip(texts, noisy))[:3]:
+                print(f"  {clean!r}\n  -> {new!r}")
+
+
 def create_tuning_split(out_dir, validation_fraction=0.2, seed=0):
     cv_path = out_dir / "cross_validation_sets.pkl"
     if not cv_path.exists():
@@ -169,9 +247,15 @@ if __name__ == "__main__":
                         help="only create tuning_set.pkl from the existing CV folds")
     parser.add_argument("--normalised_ood", action="store_true",
                         help="only create ood_set_normalised.pkl from the existing OOD set")
+    parser.add_argument("--typos", action="store_true",
+                        help="only create test_typos_*.pkl from the existing test set (emotion only)")
     args = parser.parse_args()
 
-    if args.normalised_ood:
+    if args.typos:
+        if not args.emotions:
+            parser.error("--typos needs --emotions")
+        create_typo_sets(PART3_DIR / "data" / "emotion")
+    elif args.normalised_ood:
         create_normalised_ood(PART3_DIR / "data" / "emotion" if args.emotions else PART3_DIR / "data")
     elif args.tuning_split:
         create_tuning_split(PART3_DIR / "data" / "emotion" if args.emotions else PART3_DIR / "data")

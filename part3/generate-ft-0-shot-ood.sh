@@ -34,7 +34,7 @@ fi
 MODEL_NAME="${MODEL_NAME:-qwen-0.5b-instruct-ft-lora}"
 INPUT_OOD_PATH="${DATA_DIR}/${OOD_FILE}"
 if [[ ! -f "$INPUT_OOD_PATH" ]]; then
-  echo "${INPUT_OOD_PATH} not found (normalised texts: python part3/create_datasets.py --emotions --normalised_ood)" >&2
+  echo "${INPUT_OOD_PATH} not found (create it with: python part3/create_datasets.py --emotions --normalised_ood, or --typos)" >&2
   exit 1
 fi
 OUTPUT_OOD_PATH=$(prediction_directory --split "${OOD_SPLIT}" --use_adapter) || exit 1

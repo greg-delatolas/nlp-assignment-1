@@ -16,7 +16,11 @@ Systems:
     project2_lstm_bi_l2_ood_vectors   the same models, with GloVe vectors added for the OOD words
                                   (the way unseen test words were handled in Project 2)
 
-Output: part3/predictions/earlier/<system>/<split>/<member>.json, with split = test, ood, ood_normalised,
+Typo stress test: if part3/data/emotion/test_typos_*.pkl exist (python part3/create_datasets.py --emotions --typos),
+project1_indicator_logistic and project2_lstm_bi_l2 also predict them (split typos_10, typos_20, typos_40).
+Misspelled words are handled like any unknown word (no extra GloVe vectors).
+
+Output: part3/predictions/earlier/<system>/<split>/<member>.json, with split = test, ood, ood_normalised, typos_*,
 in the format of the Project 3 predictions, plus part3/predictions/earlier/summary.json.
 """
 import argparse
@@ -65,6 +69,19 @@ def load_ood(data_dir):
     if len(sets["ood"][0]) != len(sets["ood_normalised"][0]) or \
             not (sets["ood"][1] == sets["ood_normalised"][1]).all():
         raise SystemExit("ood_set.pkl and ood_set_normalised.pkl do not match: recreate the normalised set")
+    return sets
+
+
+def load_typos(data_dir):
+    """{split: (texts, labels)} of the typo test sets that exist (same labels and order as the test set)."""
+    sets = {}
+    for path in sorted(data_dir.glob("test_typos_*.pkl")):
+        with open(path, "rb") as f:
+            pairs = pickle.load(f)[0][0]["validation"]
+        sets[path.stem.removeprefix("test_")] = ([t for t, _ in pairs], np.asarray([l for _, l in pairs], dtype=int))
+    if not sets:
+        print("No test_typos_*.pkl files: the typo stress test is skipped "
+              "(create them with: python part3/create_datasets.py --emotions --typos)")
     return sets
 
 
@@ -120,7 +137,7 @@ def project1_ensemble(models, encoder, texts):
     return np.asarray(predictions, dtype=int)
 
 
-def run_project1(args, pool_texts, test, ood_sets, summary):
+def run_project1(args, pool_texts, test, ood_sets, typo_sets, summary):
     folder = args.part1_results / PROJECT1_SYSTEM / "seed-0"
     paths = [folder / f"fold-{fold}" / "model" for fold in range(5)]
     missing = [str(p) + ".pickle" for p in paths if not p.with_suffix(".pickle").exists()]
@@ -142,7 +159,7 @@ def run_project1(args, pool_texts, test, ood_sets, summary):
 
     system = "project1_indicator_logistic"
     summary[system] = {"members": 1, "test_macro_f1_expected": args.project1_expected_test_f1}
-    for split, (texts, labels) in {"test": test, **ood_sets}.items():
+    for split, (texts, labels) in {"test": test, **ood_sets, **typo_sets}.items():
         f1 = save_predictions(args.output, system, split, "ensemble", texts, labels,
                               project1_ensemble(models, encoder, texts))
         summary[system][f"{split}_macro_f1"] = f1
@@ -205,7 +222,7 @@ def with_extra_vectors(model, embeddings, extra):
     return vocab
 
 
-def run_project2(args, pool_texts, test, ood_sets, summary):
+def run_project2(args, pool_texts, test, ood_sets, typo_sets, summary):
     import pandas as pd
 
     scores_path = args.part2_dir / args.part2_scores
@@ -268,7 +285,8 @@ def run_project2(args, pool_texts, test, ood_sets, summary):
         for system, add_vectors in systems.items():
             model = load_member(row)
             vocab = with_extra_vectors(model, embeddings, extra) if add_vectors else embeddings.vocab
-            splits = ood_sets if add_vectors else {"test": test, **ood_sets}  # extra vectors change nothing on test
+            # Extra vectors change nothing on test; misspelled words stay unknown (no vectors)
+            splits = ood_sets if add_vectors else {"test": test, **ood_sets, **typo_sets}
             for split, (texts, labels) in splits.items():
                 f1 = save_predictions(args.output, system, split, member, texts, labels, predict(model, vocab, texts))
                 summary[system].setdefault(f"{split}_macro_f1_per_member", []).append(f1)
@@ -312,15 +330,19 @@ def main():
             raise SystemExit(f"{args.glove} not found (use --glove)")
 
     ood_sets = load_ood(args.data_dir)
+    typo_sets = load_typos(args.data_dir)
     pool_texts, test_texts, test_labels = load_emotion()
     test = (test_texts, test_labels)
+    for split, (texts, labels) in typo_sets.items():
+        if len(texts) != len(test_texts) or not (labels == test_labels).all():
+            raise SystemExit(f"test_{split}.pkl does not match the test set: recreate it with --typos")
     args.output.mkdir(parents=True, exist_ok=True)
     summary_path = args.output / "summary.json"
     summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
     if args.only != "project2":
-        run_project1(args, pool_texts, test, ood_sets, summary)
+        run_project1(args, pool_texts, test, ood_sets, typo_sets, summary)
     if args.only != "project1":
-        run_project2(args, pool_texts, test, ood_sets, summary)
+        run_project2(args, pool_texts, test, ood_sets, typo_sets, summary)
     summary_path.write_text(json.dumps(summary, indent=2))
     print(f"Saved predictions and {summary_path}")
 

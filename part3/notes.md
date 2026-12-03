@@ -429,10 +429,30 @@ sbatch "$dep" part3/generate-0-shot-paraphrases.sh --emotions --model_name Qwen/
 3. Each annotator fills in their own check file (60 pairs) without discussing it: `same_emotion` = yes / no / unsure, `fluent` = yes / no, `comment` optional.
 4. Commit the filled files and rerun the notebook cells: agreement, kappa, share of valid pairs and results for the valid pairs.
 
+### Typos
+
+The 2,000 test tweets with a typo in about 10%, 20% and 40% of the words of 3+ letters (swap, delete, neighbouring key, inserted key; never the first letter). Same labels; the typos of a lower rate are kept at higher rates. Clean predictions come from the test runs (`--split test` above and the final LoRA test runs). Analysis: the typo section of `project.ipynb`.
+
+```bash
+# 1. Typo texts, once: part3/data/emotion/test_typos_{10,20,40}.pkl
+python part3/create_datasets.py --emotions --typos
+
+# 2. Projects 1 and 2 (predicts every split again, including typos_*)
+sbatch part3/earlier-models.sh
+
+# 3. 0.5B zero-shot and LoRA (5 adapters) at each rate
+for rate in 10 20 40; do
+  sbatch --time=00:20:00 part3/generate-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --typos $rate
+  sbatch part3/generate-ft-0-shot-ood.sh --emotions --model_name qwen-0.5b-instruct --prompt prompt1 --answer_format class_name --run_name final --typos $rate
+done
+```
+
+`--typos 10|20|40` works with the three OOD scripts and writes to `typos_<N>/`.
+
 ### Still to do
 
 * Time the zero-shot, few-shot and Project 1 and 2 models for the Pareto plots
 * Paraphrases: run the commands above, do the human check, write the interpretation
-* One more stress test (e.g. typos or negation)
+* Typos: run the commands above, write the interpretation
 * Earlier models on OOD: run the commands above, then write what LLMs do that the earlier models probably could not
 * Get to Work 5: choose one idea and explain why it should work
