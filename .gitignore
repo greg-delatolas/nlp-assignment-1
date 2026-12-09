@@ -6,7 +6,6 @@
 *.pyc
 *.DS_Store
 *.out
-*.png
 *.jinja
 *.safetensors
 

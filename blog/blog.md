@@ -23,7 +23,7 @@ Nothing about the model had changed, only the question. So how much of any score
 
 Our dataset is [`dair-ai/emotion`](https://huggingface.co/datasets/dair-ai/emotion) (Saravia et al., 2018): 20,000 short English tweets, each labelled with one of six emotions: sadness, joy, love, anger, fear or surprise. Joy makes up a third of the data and surprise only 3%, so we report macro-F1, which weights all six classes equally.
 
-![Pie chart of the training-set classes: joy 33.7%, sadness 29.0%, anger 13.5%, fear 11.9%, love 8.2%, surprise 3.6%.](images/class-distribution.png)
+![A single bar split into the share of training tweets per emotion: joy 33.7%, sadness 29.0%, anger 13.5%, fear 11.9%, love 8.2%, surprise 3.6%.](images/class-distribution.png)
 
 *Class distribution of the 18,000 training tweets.*
 
@@ -43,7 +43,7 @@ We compared the Project 3 systems on the same five cross-validation folds, and s
 Here is the comparison in full. Both models saw the same instruction and the same tweets. Only the requested answer format changed.
 
 ![Bar charts of zero-shot macro-F1 per fold. Qwen2.5-0.5B: letters 0.018, names 0.242. Qwen3-4B: letters 0.394, names 0.466.](images/letter-vs-name.png)
-*Zero-shot macro-F1 per fold, letter answers vs emotion-name answers. Dashed lines are the means.*
+*Zero-shot macro-F1 by answer format. Bars are means over the five folds, dots are single folds.*
 
 The 0.5B model answered F for almost everything. F was surprise, which labels only 3% of the tweets, so this is worse than guessing at random. The 4B model barely noticed: names beat letters by 0.07, on all five folds.
 
@@ -54,6 +54,17 @@ Our guess at where the F comes from is mundane. The prompt ends with "Just respo
 <!-- TODO (experiment 2): report the reversed-hint result here, e.g. "When we reversed the hint to (F/E/D/C/B/A), the answers switched to A." -->
 <!-- TODO (experiment 1): report the calibration result here (Zhao et al., 2021), e.g. "Removing the letter bias from the model's probabilities raised macro-F1 from 0.018 to X: the model knew the emotion, it just couldn't hand over the letter." Add the figure. -->
 
+Wording matters too, though far less. We gave Qwen3-4B four versions of the instruction, with name answers and its reasoning mode switched off:
+
+| Instruction | Macro-F1 | Unparseable answers |
+|---|---|---|
+| Original | 0.467 | 0.8% |
+| Reworded | 0.470 | 2.1% |
+| Reworded, without "You are a bot that…" | 0.467 | 3.6% |
+| Reworded, written twice | 0.479 | 1.4% |
+
+The best version simply repeated the instruction. Compared with the same text written once, macro-F1 rose on all five folds and fewer answers broke the format. That echoes recent work showing that repeating the prompt helps models that answer without reasoning first (Xu et al., 2024; Leviathan et al., 2025). The usual explanation: in a decoder-only model each token sees only what came before it, so a second copy can attend to all of the first. Two caveats. The gain is small (+0.009), too small to be sure of with five folds. And we repeated only the instruction, not the tweet, a weaker version of what those papers test.
+
 The lesson goes beyond letters. Sclar et al. (2024) show that formatting choices which shouldn't matter can shift accuracy by tens of points. A low zero-shot score may mean the model can't use your answer format, not that it can't do the task.
 
 ## Fine-tuning: problem solved?
@@ -63,7 +74,7 @@ Fine-tuning skips the instructions entirely: the model learns the task from labe
 Cross-validation macro-F1 jumped from 0.24 to 0.90. On the test set the fine-tuned model scored 0.88, ahead of everything we had built before: the logistic regression (0.81), the BiLSTM (0.85), and 4B models prompted zero-shot (0.47 to 0.51 in cross-validation).
 
 ![Scatter plot of macro-F1 against parameter count (log scale). The fine-tuned 0.5B model sits at the top; the zero-shot 4B models sit near 0.47–0.51.](images/macro-f1-vs-size.png)
-*Macro-F1 against model size. Circles are cross-validation scores, squares are test scores, so compare across shapes with care.*
+*Macro-F1 against model size. Test scores where available; the 4B models and few-shot prompting were only scored with cross-validation. The dashed line joins the models that no smaller model beats.*
 
 The smallest LLM, six minutes of training, the best score of the course. Case closed? Not quite.
 
@@ -122,12 +133,14 @@ We used one paraphrase per tweet, checked by AI reviewers rather than people, an
 - Gururangan, S., Swayamdipta, S., Levy, O., Schwartz, R., Bowman, S., & Smith, N. A. (2018). Annotation artifacts in natural language inference data. NAACL.
 - Hu, E. J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L., & Chen, W. (2022). LoRA: Low-rank adaptation of large language models. ICLR.
 - Krishna, K., Song, Y., Karpinska, M., Wieting, J., & Iyyer, M. (2023). Paraphrasing evades detectors of AI-generated text, but retrieval is an effective defense. NeurIPS.
+- Leviathan, Y., Kalman, M., & Matias, Y. (2025). Prompt repetition improves non-reasoning LLMs. arXiv:2512.14982.
 - Pennington, J., Socher, R., & Manning, C. D. (2014). GloVe: Global vectors for word representation. EMNLP.
 - Qwen Team (2024). Qwen2.5 technical report. arXiv:2412.15115.
 - Qwen Team (2025). Qwen3 technical report. arXiv:2505.09388.
 - Robinson, J., Rytting, C. M., & Wingate, D. (2023). Leveraging large language models for multiple choice question answering. ICLR.
 - Saravia, E., Liu, H.-C. T., Huang, Y.-H., Wu, J., & Chen, Y.-S. (2018). CARER: Contextualized affect representations for emotion recognition. EMNLP.
 - Sclar, M., Choi, Y., Tsvetkov, Y., & Suhr, A. (2024). Quantifying language models' sensitivity to spurious features in prompt design. ICLR.
+- Xu, X., et al. (2024). Re-reading improves reasoning in large language models. EMNLP.
 - Zhao, Z., Wallace, E., Feng, S., Klein, D., & Singh, S. (2021). Calibrate before use: Improving few-shot performance of language models. ICML.
 - Zheng, C., Zhou, H., Meng, F., Zhou, J., & Huang, M. (2024). Large language models are not robust multiple choice selectors. ICLR.
 
@@ -166,9 +179,9 @@ Most important first. Items 1, 2 and 4 cover every claim in the post.
 
 ### Not experiments
 
-- [x] Make the combined stress-test figure (blog/images/stress-tests.png, script blog/make_stress_figure.py).
+- [x] Make the combined stress-test figure. All figures are made by blog/make_figures.py.
 - [x] Check how `dair-ai/emotion` was labelled: hashtags as labels (distant supervision), hashtags replaced by a placeholder (Saravia et al., 2018).
-- [ ] Verify the references. Checked online: Saravia, Robinson (author list fixed), Zheng, Sclar, both Qwen reports. Still to check by hand: Demszky, Geirhos, Gururangan, Hu, Krishna, Pennington, Zhao. Zhao et al. is only cited once experiment 1 is in.
+- [ ] Verify the references. Checked online: Saravia, Robinson (author list fixed), Zheng, Sclar, both Qwen reports, Leviathan, Xu (fill in Xu's full author list). Still to check by hand: Demszky, Geirhos, Gururangan, Hu, Krishna, Pennington, Zhao. Zhao et al. is only cited once experiment 1 is in.
 - [ ] Check the drafted "Use of AI tools" section against what each member used.
 - [x] Write the prose for all sections. Slots for the experiment results are marked with TODO comments in the text.
 - [ ] Proofread, spell-check and count words (1,650 at most, excluding references and the AI disclosure).
