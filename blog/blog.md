@@ -40,21 +40,25 @@ We compared the Project 3 systems on the same five cross-validation folds, and s
 
 ## The model that always answered F
 
-Here is the comparison in full. Both models saw the same instruction and the same tweets. Only the requested answer format changed.
+Both models saw the same instructions and tweets; only the answer format changed.
 
 ![Bar charts of zero-shot macro-F1 per fold. Qwen2.5-0.5B: letters 0.018, names 0.242. Qwen3-4B: letters 0.394, names 0.466.](images/letter-vs-name.png)
 *Zero-shot macro-F1 by answer format. Bars are means over the five folds, dots are single folds.*
 
-The 0.5B model answered F for almost everything. F was surprise, which labels only 3% of the tweets, so this is worse than guessing at random. The 4B model barely noticed: names beat letters by 0.07, on all five folds.
+F stands for surprise, which labels only 3% of the tweets. The 4B model coped much better: names beat letters by only 0.07.
 
-Why would a letter be so much harder than a word? Answering "fear" takes one step: read the tweet, name the feeling. Answering "E" takes two. The model must decide it's fear, then look back at the options to find which letter fear was given in this particular prompt. Robinson et al. (2023) call this second step multiple-choice symbol binding, and show that models differ widely in how well they do it. Zheng et al. (2024) add that models give some option letters more probability than others, whatever the content.
+Why would a letter be so much harder than a word? Answering "fear" takes one step: read the tweet, name the feeling. Answering "E" takes two: decide it's fear, then find which letter fear was given in this prompt. Robinson et al. (2023) call this second step multiple-choice symbol binding, and show that models vary widely at it.
 
-Our guess at where the F comes from is mundane. The prompt ends with "Just respond with the letter of the category (A/B/C/D/E/F)". If the lookup fails, the nearest valid answer in sight is F.
+Our first guess: the model copies the last letter it sees, since the prompt ends with "(A/B/C/D/E/F)". So we reversed the hint to "(F/E/D/C/B/A)". A copying model would switch to A. Almost no answers did, and without any hint, F still won for about 90% of tweets. The pull towards F comes from the option list itself, where "(F) surprise" comes last.
 
-<!-- TODO (experiment 2): report the reversed-hint result here, e.g. "When we reversed the hint to (F/E/D/C/B/A), the answers switched to A." -->
-<!-- TODO (experiment 1): report the calibration result here (Zhao et al., 2021), e.g. "Removing the letter bias from the model's probabilities raised macro-F1 from 0.018 to X: the model knew the emotion, it just couldn't hand over the letter." Add the figure. -->
+Our second guess was kinder: maybe the model knows the emotion and the F bias drowns it out. We took the probability of each letter as the first answer token (the six letters get 84% of it) and subtracted each letter's average log-probability, a simple calibration (Zhao et al., 2021). The F bias vanished and macro-F1 rose to 0.14. But random guessing scores 0.15 here. Under the bias there was nothing: the letter probabilities carried no information about the emotion.
 
-Wording matters too, though far less. We gave Qwen3-4B four versions of the instruction, with name answers and its reasoning mode switched off:
+![Horizontal bar chart of macro-F1 for Qwen2.5-0.5B. Generated letters: original hint 0.018, no hint 0.044, reversed hint 0.111. Letter probabilities: raw 0.037, calibrated 0.140. Generated emotion names: 0.242. A dashed line marks random guessing at 0.15.](images/letter-variants.png)
+*Every way of getting a letter out of Qwen2.5-0.5B stays below random guessing. Only emotion names beat it.*
+
+The 4B model has a bias too, just a different one: it rarely answers F, but picks A (sadness, the first option) for about half of the tweets, against a true share of 29%. With names it picks sadness 39% of the time, so letters amplify an existing lean. Zheng et al. (2024) found that models generally prefer certain option letters, whatever the content.
+
+Wording matters too, though far less. We tried four instructions on Qwen3-4B (name answers, reasoning mode off):
 
 | Instruction | Macro-F1 | Unparseable answers |
 |---|---|---|
@@ -63,7 +67,7 @@ Wording matters too, though far less. We gave Qwen3-4B four versions of the inst
 | Reworded, without "You are a bot that…" | 0.467 | 3.6% |
 | Reworded, written twice | 0.479 | 1.4% |
 
-The best version simply repeated the instruction. Compared with the same text written once, macro-F1 rose on all five folds and fewer answers broke the format. That echoes recent work showing that repeating the prompt helps models that answer without reasoning first (Xu et al., 2024; Leviathan et al., 2025). The usual explanation: in a decoder-only model each token sees only what came before it, so a second copy can attend to all of the first. Two caveats. The gain is small (+0.009), too small to be sure of with five folds. And we repeated only the instruction, not the tweet, a weaker version of what those papers test.
+The best version simply repeated the instruction: compared with the same text written once, macro-F1 rose on all five folds and fewer answers broke the format. Recent work finds the same for models that answer without reasoning (Xu et al., 2024; Leviathan et al., 2025). In a decoder-only model each token sees only what came before it, so a second copy can attend to all of the first. Our gain is small, though (+0.009), and we repeated only the instruction, not the tweet.
 
 The lesson goes beyond letters. Sclar et al. (2024) show that formatting choices which shouldn't matter can shift accuracy by tens of points. A low zero-shot score may mean the model can't use your answer format, not that it can't do the task.
 
@@ -80,16 +84,14 @@ The smallest LLM, six minutes of training, the best score of the course. Case cl
 
 ## Three ways to break it
 
-A test set drawn from the same tweets as the training data only tells you how a model handles more of the same. So we tried three changes the models never saw in training.
+A test set drawn from the same tweets as the training data only shows how a model handles more of the same. So we tried three changes it never saw.
 
 ![Three slope charts of macro-F1 before and after each stress test. Reddit: LoRA 0.88 to 0.45, zero-shot 0.23 to 0.45, BiLSTM 0.85 to 0.41, logistic regression 0.81 to 0.33. Paraphrases: LoRA 0.90 to 0.72, zero-shot 0.28 to 0.24. Typos: LoRA 0.88 to 0.66, BiLSTM 0.85 to 0.61, logistic regression 0.81 to 0.59, zero-shot 0.23 to 0.17.](images/stress-tests.png)
 *Macro-F1 before and after each stress test. The paraphrase test used a balanced 600-tweet subset and only the LLM systems.*
 
 **A different platform.** We took 638 Reddit comments from GoEmotions (Demszky et al., 2020) labelled with one of our six emotions. They differ from our tweets in topic, style and formatting. Every trained system dropped sharply, and LoRA landed exactly where the untuned model was: 0.450 against 0.451 (paired 95% interval −0.04 to +0.04). On love, zero-shot reached an F1 of 0.69 and LoRA 0.20.
 
-**Paraphrases.** We reworded 600 tweets with DIPPER, a paraphrasing model (Krishna et al., 2023). LoRA's macro-F1 fell from 0.90 to 0.72, and a fifth of the tweets it had right became wrong. The zero-shot model fell less, but it started at 0.28 with little to lose. Some of the drop is the paraphraser's fault: two AI reviewers judged that about 30% of a 60-pair sample weakened or changed the emotion.
-
-<!-- TODO (experiment 4): add the result on the 42 pairs both reviewers accepted. -->
+**Paraphrases.** We reworded 600 tweets with DIPPER, a paraphrasing model (Krishna et al., 2023). LoRA's macro-F1 fell from 0.90 to 0.72, and a fifth of the tweets it had right became wrong. The zero-shot model fell less, but it started at 0.28 with little to lose. Some of the drop is the paraphraser's fault: two AI reviewers judged that about 30% of a 60-pair sample weakened or changed the emotion. On the 42 pairs both reviewers accepted, LoRA still dropped more (0.11 against 0.07), but the gap was much smaller, and 42 tweets are too few to be sure.
 
 **Typos.** This was the test we expected the LLM to win. Our earlier models look up whole words, so "happpy" is simply unknown to them. The LLM's tokenizer splits it into subword pieces, some shared with "happy". We added a typo to 10%, 20% and 40% of words. At 40%, LoRA lost 0.22 macro-F1 and the logistic regression 0.21. At no rate was the difference significant. The subword advantage never showed up.
 
@@ -104,18 +106,18 @@ Our week-one logistic regression shows how much that matters. Its most heavily w
 ![Bar charts of the five highest-weighted words per emotion in the Project 1 logistic regression, for example lethargic and melancholy for sadness, terrified and apprehensive for fear, amazed and surprised for surprise.](images/top-words.png)
 *The five words with the highest logistic-regression weight for each emotion (Project 1, averaged over 5 folds).*
 
-Knowing only which of 1,000 words appear, it reached 0.81 macro-F1. The dataset rewards one strategy: find the emotion word, map it to a label. Geirhos et al. (2020) call this a shortcut, a rule that works on the benchmark but not in the setting the benchmark stands for. It is the same kind of problem as the annotation artefacts in natural language inference datasets, where models scored well by spotting telltale words (Gururangan et al., 2018).
+Knowing only which of 1,000 words appear, it reached 0.81 macro-F1. The dataset rewards one strategy: find the emotion word, map it to a label. Geirhos et al. (2020) call this a shortcut, a rule that works on the benchmark but not in the setting the benchmark stands for. Natural language inference datasets had the same problem: models scored well by spotting telltale words (Gururangan et al., 2018).
 
-Our reading is that LoRA learned a sharper version of the same rule. It reached 0.90 by mapping cue words to labels better than any earlier model. And it breaks where the rule breaks: on Reddit, where people express emotions differently; under paraphrase, which swaps out the cue words; and under typos, which hide them.
+Our reading is that LoRA learned a sharper version of the same rule, and breaks where the rule breaks: on Reddit, where people express emotions differently; under paraphrase, which swaps out the cue words; and under typos, which hide them.
 
 ## What to take away
 
-The two halves of this post arrive at the same point from opposite directions. With letter answers, the score made a model look far worse than it was. After fine-tuning, the score made a model look far better than it was. Both times, the number described our measurement as much as the model.
+The two halves of this post arrive at the same point from opposite directions. With letter answers, the score made a model look far worse than it was: the same model beats chance once it can answer in words. After fine-tuning, the score made a model look far better than it was. Both times, the number described our measurement as much as the model.
 
 Three habits would have caught both:
 
 - Try more than one answer format before deciding a model can't do a task.
-- Look at the model's probabilities, not just its top answer.
+- Compare every score with random guessing, especially after correcting for a bias: removing a bias is not the same as finding a skill.
 - Before trusting a fine-tuned model, test it on inputs unlike its training data: another source, a rewording, or noise.
 
 On this dataset, the expensive model and the cheap one turned out to be doing much the same thing. The test set alone would never have told us.
@@ -162,13 +164,13 @@ Most important first. Items 1, 2 and 4 cover every claim in the post.
 
 ### Needed for the main claims
 
-- [ ] **1. Letter probabilities with calibration** (0.5B, and 4B if possible). One forward pass per text with the letter prompt: store the probabilities for A–F, subtract each letter's mean log-probability, recompute macro-F1. Supports section 1: the model knows the emotion and fails only at the letter step. Without it, section 1 only describes the result and guesses at the cause.
-- [ ] **2. Reversed and removed letter hint** (0.5B). Rerun with `(F/E/D/C/B/A)` and with no hint. If the answers switch from F to A, the model is copying the nearest letter. Can share a script with item 1.
+- [x] **1. Letter probabilities with calibration** (0.5B, and 4B if possible). One forward pass per text with the letter prompt: store the probabilities for A–F, subtract each letter's mean log-probability, recompute macro-F1. Supports section 1: the model knows the emotion and fails only at the letter step. Without it, section 1 only describes the result and guesses at the cause.
+- [x] **2. Reversed and removed letter hint** (0.5B). Rerun with `(F/E/D/C/B/A)` and with no hint. If the answers switch from F to A, the model is copying the nearest letter. Can share a script with item 1.
 
 ### Cheap analysis of results that already exist
 
-- [ ] **4. Paraphrase drop on the 42 valid pairs.** Recompute LoRA's and zero-shot's macro-F1 drop on the pairs both reviewers accepted. The notebook cell skips this because it thinks the review is unfinished.
-- [ ] **5. Predicted-letter distribution for the 4B model.** Does it lean toward F too, just less?
+- [x] **4. Paraphrase drop on the 42 valid pairs.** Recompute LoRA's and zero-shot's macro-F1 drop on the pairs both reviewers accepted. The notebook cell skips this because it thinks the review is unfinished.
+- [x] **5. Predicted-letter distribution for the 4B model.** Does it lean toward F too, just less?
 
 ### Optional
 

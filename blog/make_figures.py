@@ -104,6 +104,56 @@ def letter_vs_name():
 
 
 # --------------------------------------------------------------------------------------------
+# 2b. Letter variants for Qwen2.5-0.5B against random guessing
+# --------------------------------------------------------------------------------------------
+def letter_variants():
+    # Means over the five validation folds.
+    #   hints:        part3/extra_experiments/new_experiments.ipynb ("Does reversing the hint...")
+    #   probabilities: part3/extra_experiments/letter_calibration.ipynb (raw vs calibrated)
+    #   emotion name: part3/project.ipynb (answer-format comparison)
+    rows = [
+        ("Generated letter", "Original hint (A/B/C/D/E/F)", 0.0181),
+        ("Generated letter", "No hint", 0.0445),
+        ("Generated letter", "Reversed hint (F/E/D/C/B/A)", 0.1107),
+        ("Letter probabilities", "Raw", 0.0371),
+        ("Letter probabilities", "Calibrated", 0.1398),
+        ("Emotion name", "Generated name", 0.2416),
+    ]
+    # Expected macro-F1 of guessing uniformly at random, given the class shares of the validation folds.
+    chance = 0.147
+
+    # y positions top to bottom, with extra space before each new group for its heading.
+    y, pos, previous = [], 0.0, None
+    for group, _, _ in rows:
+        if previous is not None:
+            pos -= 1.0 if group == previous else 1.8
+        y.append(pos)
+        previous = group
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.4))
+    previous = None
+    for yi, (group, label, value) in zip(y, rows):
+        ax.barh(yi, value, height=0.62, color=CB[0] if group == "Emotion name" else OTHER)
+        ax.text(value + 0.004, yi, f"{value:.3f}", va="center", fontsize=10, color=TEXT,
+                bbox=dict(facecolor="white", edgecolor="none", pad=1.5), zorder=4)
+        if group != previous:  # group heading above its first bar
+            ax.text(-0.012, yi + 0.62, group, transform=ax.get_yaxis_transform(), ha="right",
+                    va="center", fontsize=10, color=TEXT_SECONDARY, fontweight="bold")
+            previous = group
+    ax.set_yticks(y, [label for _, label, _ in rows])
+    ax.axvline(chance, color=TEXT, linestyle="--", linewidth=1.3, zorder=3)
+    ax.text(chance + 0.003, y[0] + 0.75, f"random guessing ({chance:.2f})", fontsize=9.5, color=TEXT, va="center")
+    ax.set_xlim(0, 0.28)
+    ax.set_ylim(y[-1] - 0.6, y[0] + 1.1)
+    ax.set_xlabel("Macro-F1 (mean over 5 folds)")
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="y", visible=False)
+    ax.set_title("Qwen2.5-0.5B: no letter variant beats random guessing", fontsize=12, color=TEXT)
+    sns.despine(ax=ax, left=True)
+    save(fig, "letter-variants.png")
+
+
+# --------------------------------------------------------------------------------------------
 # 3. Macro-F1 against model size
 # --------------------------------------------------------------------------------------------
 def macro_f1_vs_size():
@@ -227,6 +277,7 @@ def top_words():
 if __name__ == "__main__":
     class_distribution()
     letter_vs_name()
+    letter_variants()
     macro_f1_vs_size()
     stress_tests()
     top_words()
