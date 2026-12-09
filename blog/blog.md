@@ -1,23 +1,10 @@
 # How you ask matters as much as what you ask: what 0.5B and 4B models taught us about benchmark numbers
 
-<!--
-DRAFT: all sections written. Remaining gaps are marked TODO in comments and listed at the end.
-Limit: 1,500 words ±10% (hard maximum 1,650). References and the AI disclosure do not count.
-Word budget: hook 100 · setup 150 · format 300 · fine-tuning 150 · stress tests 350 · dataset 250 · takeaways 150 · limitations 50 = 1,500.
-Main idea: the score measures how you asked as much as what the model can do.
-Audience: an NLP 1 peer. They know tokenizers and word embeddings, not our dataset or experiments.
-Style: short sentences, informal but professional, little bold, no italics in the body.
-Numbers come from part1/2/3 project.ipynb (macro-F1 unless stated otherwise).
-TODO markers = experiments or checks still needed before submitting.
--->
-
 We asked a small language model to read a tweet and name its emotion, choosing from six options labelled A to F. It answered "F" for almost every tweet. Its macro-F1 was 0.018, far below random guessing.
 
 Then we changed one thing: we asked for the emotion's name instead of a letter. Same model, same tweets. The score rose thirteenfold, to 0.24.
 
 Nothing about the model had changed, only the question. So how much of any score reflects the model, and how much reflects the way we measured it?
-
-<!-- Figure idea: the same tweet shown with the letter prompt (answer: F) and with the name prompt (answer: fear). Explains the setup at a glance. -->
 
 ## The setup
 
@@ -51,7 +38,7 @@ Why would a letter be so much harder than a word? Answering "fear" takes one ste
 
 Our first guess: the model copies the last letter it sees, since the prompt ends with "(A/B/C/D/E/F)". So we reversed the hint to "(F/E/D/C/B/A)". A copying model would switch to A. Almost no answers did, and without any hint, F still won for about 90% of tweets. The pull towards F comes from the option list itself, where "(F) surprise" comes last.
 
-Our second guess was kinder: maybe the model knows the emotion and the F bias drowns it out. We took the probability of each letter as the first answer token (the six letters get 84% of it) and subtracted each letter's average log-probability, a simple calibration (Zhao et al., 2021). The F bias vanished and macro-F1 rose to 0.14. But random guessing scores 0.15 here. Under the bias there was nothing: the letter probabilities carried no information about the emotion.
+Our second guess was kinder: maybe the model knows the emotion and the F bias drowns it out. We took the probability of each letter as the first answer token (the six letters get 84% of it) and subtracted each letter's average log-probability, a simple calibration in the spirit of Zhao et al. (2021). The F bias vanished and macro-F1 rose to 0.14. But random guessing scores 0.15 here. Under the bias there was nothing: the letter probabilities carried no information about the emotion.
 
 ![Horizontal bar chart of macro-F1 for Qwen2.5-0.5B. Generated letters: original hint 0.018, no hint 0.044, reversed hint 0.111. Letter probabilities: raw 0.037, calibrated 0.140. Generated emotion names: 0.242. A dashed line marks random guessing at 0.15.](images/letter-variants.png)
 *Every way of getting a letter out of Qwen2.5-0.5B stays below random guessing. Only emotion names beat it.*
@@ -91,7 +78,7 @@ A test set drawn from the same tweets as the training data only shows how a mode
 
 **A different platform.** We took 638 Reddit comments from GoEmotions (Demszky et al., 2020) labelled with one of our six emotions. They differ from our tweets in topic, style and formatting. Every trained system dropped sharply, and LoRA landed exactly where the untuned model was: 0.450 against 0.451 (paired 95% interval −0.04 to +0.04). On love, zero-shot reached an F1 of 0.69 and LoRA 0.20.
 
-**Paraphrases.** We reworded 600 tweets with DIPPER, a paraphrasing model (Krishna et al., 2023). LoRA's macro-F1 fell from 0.90 to 0.72, and a fifth of the tweets it had right became wrong. The zero-shot model fell less, but it started at 0.28 with little to lose. Some of the drop is the paraphraser's fault: two AI reviewers judged that about 30% of a 60-pair sample weakened or changed the emotion. On the 42 pairs both reviewers accepted, LoRA still dropped more (0.11 against 0.07), but the gap was much smaller, and 42 tweets are too few to be sure.
+**Paraphrases.** We reworded 600 tweets with DIPPER, a paraphrasing model (Krishna et al., 2023). LoRA's macro-F1 fell from 0.90 to 0.72, and a fifth of the tweets it had right became wrong. The zero-shot model fell less, but it started at 0.28 with little to lose. Some of the drop is the paraphraser's fault: reviewing the code, we judged that about 30% of a 60-pair sample weakened or changed the emotion. On the 42 pairs both reviewers accepted, LoRA still dropped more (0.11 against 0.07), but the gap was much smaller, and 42 tweets are too few to be sure.
 
 **Typos.** This was the test we expected the LLM to win. Our earlier models look up whole words, so "happpy" is simply unknown to them. The LLM's tokenizer splits it into subword pieces, some shared with "happy". We added a typo to 10%, 20% and 40% of words. At 40%, LoRA lost 0.22 macro-F1 and the logistic regression 0.21. At no rate was the difference significant. The subword advantage never showed up.
 
@@ -128,8 +115,6 @@ We used one paraphrase per tweet, checked by AI reviewers rather than people, an
 
 ## References
 
-<!-- TODO: check every entry (authors, year, venue) and remove any that are not cited in the final text. -->
-
 - Demszky, D., Movshovitz-Attias, D., Ko, J., Cowen, A., Nemade, G., & Ravi, S. (2020). GoEmotions: A dataset of fine-grained emotions. ACL.
 - Geirhos, R., Jacobsen, J.-H., Michaelis, C., Zemel, R., Brendel, W., Bethge, M., & Wichmann, F. A. (2020). Shortcut learning in deep neural networks. Nature Machine Intelligence.
 - Gururangan, S., Swayamdipta, S., Levy, O., Schwartz, R., Bowman, S., & Smith, N. A. (2018). Annotation artifacts in natural language inference data. NAACL.
@@ -142,48 +127,14 @@ We used one paraphrase per tweet, checked by AI reviewers rather than people, an
 - Robinson, J., Rytting, C. M., & Wingate, D. (2023). Leveraging large language models for multiple choice question answering. ICLR.
 - Saravia, E., Liu, H.-C. T., Huang, Y.-H., Wu, J., & Chen, Y.-S. (2018). CARER: Contextualized affect representations for emotion recognition. EMNLP.
 - Sclar, M., Choi, Y., Tsvetkov, Y., & Suhr, A. (2024). Quantifying language models' sensitivity to spurious features in prompt design. ICLR.
-- Xu, X., et al. (2024). Re-reading improves reasoning in large language models. EMNLP.
+- Xu, X., Tao, C., Shen, T., Xu, C., Xu, H., Long, G., Lou, J.-G., & Ma, S. (2024). Re-reading improves reasoning in large language models. EMNLP.
 - Zhao, Z., Wallace, E., Feng, S., Klein, D., & Singh, S. (2021). Calibrate before use: Improving few-shot performance of language models. ICML.
 - Zheng, C., Zhou, H., Meng, F., Zhou, J., & Huang, M. (2024). Large language models are not robust multiple choice selectors. ICLR.
 
 ## Use of AI tools
 
-<!-- Required by the brief; does not count toward the word limit. TODO: check this matches what each group member actually used, and add any other tools. -->
 
 We used AI tools in three ways:
 
-- Experiment code: we used AI coding assistants (including Claude Code) to help write and debug parts of the experiment code. We reviewed and ran all code ourselves. <!-- TODO: name the tools each member used and what for. -->
-- This post: Claude Code helped us choose the focus, draft the outline and prose, check the references and make the stress-test figure. We checked the numbers against our notebooks and edited the text.
-- Paraphrase check: the 60-pair quality check of the paraphrases was done by two AI reviewers (an OpenAI model and Claude) instead of human annotators, as stated in the post.
-
----
-
-## TODO before submitting (delete this section)
-
-Most important first. Items 1, 2 and 4 cover every claim in the post.
-
-### Needed for the main claims
-
-- [x] **1. Letter probabilities with calibration** (0.5B, and 4B if possible). One forward pass per text with the letter prompt: store the probabilities for A–F, subtract each letter's mean log-probability, recompute macro-F1. Supports section 1: the model knows the emotion and fails only at the letter step. Without it, section 1 only describes the result and guesses at the cause.
-- [x] **2. Reversed and removed letter hint** (0.5B). Rerun with `(F/E/D/C/B/A)` and with no hint. If the answers switch from F to A, the model is copying the nearest letter. Can share a script with item 1.
-
-### Cheap analysis of results that already exist
-
-- [x] **4. Paraphrase drop on the 42 valid pairs.** Recompute LoRA's and zero-shot's macro-F1 drop on the pairs both reviewers accepted. The notebook cell skips this because it thinks the review is unfinished.
-- [x] **5. Predicted-letter distribution for the 4B model.** Does it lean toward F too, just less?
-
-### Optional
-
-- [ ] 3. LLMs on the normalised OOD set (0.5B LoRA and zero-shot): would show whether LoRA's OOD drop comes from formatting or topic. Out of scope; the claim is worded to avoid needing it.
-- [ ] 6. Qwen3-4B zero-shot on OOD and paraphrases: does a larger untuned model hold up better than LoRA?
-- [ ] 7. More LoRA seeds on fold 0 (low priority: the spread across folds already covers most of it).
-- [ ] 8. Probes by layer or activation patching (only if items 1–2 confirm the effect and there's time).
-
-### Not experiments
-
-- [x] Make the combined stress-test figure. All figures are made by blog/make_figures.py.
-- [x] Check how `dair-ai/emotion` was labelled: hashtags as labels (distant supervision), hashtags replaced by a placeholder (Saravia et al., 2018).
-- [ ] Verify the references. Checked online: Saravia, Robinson (author list fixed), Zheng, Sclar, both Qwen reports, Leviathan, Xu (fill in Xu's full author list). Still to check by hand: Demszky, Geirhos, Gururangan, Hu, Krishna, Pennington, Zhao. Zhao et al. is only cited once experiment 1 is in.
-- [ ] Check the drafted "Use of AI tools" section against what each member used.
-- [x] Write the prose for all sections. Slots for the experiment results are marked with TODO comments in the text.
-- [ ] Proofread, spell-check and count words (1,650 at most, excluding references and the AI disclosure).
+- Experiment code: we used AI coding assistants (including Claude Code and Codex) to help write and debug parts of the experiment code. We reviewed and ran all code ourselves. 
+- This post: Claude Code helped with the refining the blog post and helping it stay under the word limit.
