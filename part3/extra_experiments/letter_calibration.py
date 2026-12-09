@@ -14,7 +14,7 @@ from tqdm import tqdm
 
 PART3 = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PART3))
-from utils2.generate import Generation
+from utils2.generate import Generation, answer_token_budget, parse_generated_string
 from utils2.model_names import model_label
 from utils2.prompt_catalog import build_instruction, class_letters
 
@@ -105,8 +105,44 @@ def run_fold(generator, letter_ids, fold, data, args, folder):
           f"gain {summary['gain']:+.4f}. Saved to {folder}")
 
 
+
+def run_hint_fold(generator, fold, data, batch_size, folder):
+    """Compare the first greedy answer on identical rows, before any parsing retries."""
+    texts = [text for text, _ in data["validation"]]
+    gold = [label for _, label in data["validation"]]
+    detail = pd.DataFrame({"split_index": range(len(texts)), "text": texts, "gold": gold})
+    hint = f" ({'/'.join(LETTERS)})"
+    assert INSTRUCTION.endswith(hint + ".")
+    prefix = INSTRUCTION.removesuffix(hint + ".")
+    prompts = {"original": INSTRUCTION, "reversed": prefix + f" ({'/'.join(reversed(LETTERS))}).",
+               "removed": prefix + "."}
+    budget = answer_token_budget(generator.tokenizer, LETTERS)
+    rows = []
+    for condition, prompt in prompts.items():
+        answers = []
+        for start in tqdm(range(0, len(texts), batch_size), desc=f"Fold {fold} {condition} hint"):
+            _, strings = generator.generate_greedy_batch(texts[start:start + batch_size], prompt,
+                                                          max_new_tokens=budget)
+            answers.extend(strings)
+        labels = np.array([parse_generated_string(answer, EMOTIONS) for answer in answers])
+        detail[f"{condition}_answer"] = answers
+        detail[condition] = labels
+        old_f = detail["original"].eq(LETTERS.index("F"))
+        row = {"fold": fold, "hint": condition, "instruction": prompt, "n": len(texts),
+               "macro_f1": f1_score(gold, labels, labels=range(6), average="macro", zero_division=0),
+               "original_F": int(old_f.sum()), "original_F_to_A": int((old_f & (labels == 0)).sum()),
+               "changed": int((labels != detail["original"]).sum()), "invalid": int((labels == -1).sum())}
+        row.update({letter: int((labels == i).sum()) for i, letter in enumerate(LETTERS)})
+        rows.append(row)
+    folder.mkdir(parents=True, exist_ok=True)
+    save_csv(detail, folder / "hint_answers.csv")
+    summary = pd.DataFrame(rows)
+    save_csv(summary, folder / "hint_summary.csv")
+    print(summary.drop(columns="instruction").to_string(index=False))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--experiment", choices=["calibration", "hints"], default="calibration")
     parser.add_argument("--model", default="qwen-0.5b-instruct", help="Part 3 alias, Hub ID or local checkpoint")
     parser.add_argument("--folds", type=int, nargs="+", help="Validation folds (default: all saved folds)")
     parser.add_argument("--calibration-size", type=int, default=512)
@@ -132,6 +168,11 @@ def main():
     print(f"Model: {args.model} | Device: {args.device} | Folds: {args.folds}")
     print(INSTRUCTION)
     generator = Generation(args.model, device=args.device)
+    if args.experiment == "hints":
+        for fold in args.folds:
+            folder = Path(__file__).resolve().parent / "results" / name / "letter_hints" / f"fold-{fold}"
+            run_hint_fold(generator, fold, folds[fold], args.batch_size, folder)
+        return
     encoded = [generator.tokenizer.encode(letter, add_special_tokens=False) for letter in LETTERS]
     if any(len(ids) != 1 for ids in encoded) or len({ids[0] for ids in encoded}) != len(LETTERS):
         raise ValueError(f"Expected six distinct single-token letters, got {encoded}")
