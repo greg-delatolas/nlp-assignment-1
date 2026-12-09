@@ -1,7 +1,7 @@
 # How you ask matters as much as what you ask: what 0.5B and 4B models taught us about benchmark numbers
 
 <!--
-OUTLINE: replace each section's notes with prose.
+DRAFT: all sections written. Remaining gaps are marked TODO in comments and listed at the end.
 Limit: 1,500 words ±10% (hard maximum 1,650). References and the AI disclosure do not count.
 Word budget: hook 100 · setup 150 · format 300 · fine-tuning 150 · stress tests 350 · dataset 250 · takeaways 150 · limitations 50 = 1,500.
 Main idea: the score measures how you asked as much as what the model can do.
@@ -24,6 +24,7 @@ Nothing about the model had changed, only the question. So how much of any score
 Our dataset is [`dair-ai/emotion`](https://huggingface.co/datasets/dair-ai/emotion) (Saravia et al., 2018): 20,000 short English tweets, each labelled with one of six emotions: sadness, joy, love, anger, fear or surprise. Joy makes up a third of the data and surprise only 3%, so we report macro-F1, which weights all six classes equally.
 
 ![Pie chart of the training-set classes: joy 33.7%, sadness 29.0%, anger 13.5%, fear 11.9%, love 8.2%, surprise 3.6%.](images/class-distribution.png)
+
 *Class distribution of the 18,000 training tweets.*
 
 Over six weeks we built three generations of classifiers:
@@ -37,101 +38,80 @@ Over six weeks we built three generations of classifiers:
 
 We compared the Project 3 systems on the same five cross-validation folds, and scored every system once on the same 2,000-tweet test set.
 
-## 1. Format: the model that always answered F (~300 words)
+## The model that always answered F
 
-Zero-shot macro-F1 by answer format (same prompt, texts and folds):
-
-| Model | Letter (A–F) | Name | Δ |
-|---|---|---|---|
-| Qwen2.5-0.5B | 0.018 | 0.24 | +0.22 |
-| Qwen3-4B | 0.39 | 0.47 | +0.07 |
-
-Both models do better with names on all 5 folds.
+Here is the comparison in full. Both models saw the same instruction and the same tweets. Only the requested answer format changed.
 
 ![Bar charts of zero-shot macro-F1 per fold. Qwen2.5-0.5B: letters 0.018, names 0.242. Qwen3-4B: letters 0.394, names 0.466.](images/letter-vs-name.png)
-*Zero-shot macro-F1 per fold, letter answers vs emotion-name answers. The dashed lines are the means.*
+*Zero-shot macro-F1 per fold, letter answers vs emotion-name answers. Dashed lines are the means.*
 
-- **What happens:** the 0.5B model answers F almost every time. The 4B model mostly copes.
-- **Why (hypothesis):** a letter answer needs an extra step. The model has to decide "fear", then find which letter fear was given in this prompt. Small models are known to fail that step (Robinson & Wingate, 2023). Models also have preferences for particular option letters (Zheng et al., 2024). The fallback is to copy the most recent valid letter, and the prompt ends with `(A/B/C/D/E/F)`.
-- **Evidence:**
-  - TODO: reverse the hint to `(F/E/D/C/B/A)`. If the answers switch to A, the model is copying the nearest letter.
-  - TODO: read the probabilities for A–F at the answer position and calibrate them (Zhao et al., 2021). If 0.5B macro-F1 recovers from 0.018 toward 0.24, the model knew the emotion.
-  - TODO: check whether the 4B model's predicted letters also lean toward F, just less.
-- **Literature:** small changes to a prompt's format can change scores a lot (Sclar et al., 2024).
-- **Figure:** distribution of predicted letters for 0.5B vs 4B, or raw vs calibrated macro-F1.
-- **Lesson:** a low zero-shot score may mean the model can't use your answer format, not that it can't do the task.
+The 0.5B model answered F for almost everything. F was surprise, which labels only 3% of the tweets, so this is worse than guessing at random. The 4B model barely noticed: names beat letters by 0.07, on all five folds.
 
-## 2. Fine-tuning: a 0.5B model beats everything (~150 words)
+Why would a letter be so much harder than a word? Answering "fear" takes one step: read the tweet, name the feeling. Answering "E" takes two. The model must decide it's fear, then look back at the options to find which letter fear was given in this particular prompt. Robinson et al. (2023) call this second step multiple-choice symbol binding, and show that models differ widely in how well they do it. Zheng et al. (2024) add that models give some option letters more probability than others, whatever the content.
 
-- LoRA takes the same 0.5B model from 0.24 to 0.90 in cross-validation (5/5 folds). Training costs about 6 GPU-minutes per fold, and under 1% of the parameters are trained.
-- Test set, same 2,000 tweets for every system:
+Our guess at where the F comes from is mundane. The prompt ends with "Just respond with the letter of the category (A/B/C/D/E/F)". If the lookup fails, the nearest valid answer in sight is F.
 
-  | System | Test macro-F1 |
-  |---|---|
-  | Project 1: logistic regression | 0.81 |
-  | Project 2: BiLSTM | 0.85 |
-  | Project 3: Qwen2.5-0.5B + LoRA | 0.88 |
+<!-- TODO (experiment 2): report the reversed-hint result here, e.g. "When we reversed the hint to (F/E/D/C/B/A), the answers switched to A." -->
+<!-- TODO (experiment 1): report the calibration result here (Zhao et al., 2021), e.g. "Removing the letter bias from the model's probabilities raised macro-F1 from 0.018 to X: the model knew the emotion, it just couldn't hand over the letter." Add the figure. -->
 
-- It also beats the 4B models used zero-shot (CV macro-F1 0.47–0.51).
-- **Figure:** Pareto plot of macro-F1 against parameter count.
+The lesson goes beyond letters. Sclar et al. (2024) show that formatting choices which shouldn't matter can shift accuracy by tens of points. A low zero-shot score may mean the model can't use your answer format, not that it can't do the task.
+
+## Fine-tuning: problem solved?
+
+Fine-tuning skips the instructions entirely: the model learns the task from labelled examples. We trained LoRA adapters (Hu et al., 2022) on Qwen2.5-0.5B, updating under 1% of its weights, in about six GPU-minutes per fold.
+
+Cross-validation macro-F1 jumped from 0.24 to 0.90. On the test set the fine-tuned model scored 0.88, ahead of everything we had built before: the logistic regression (0.81), the BiLSTM (0.85), and 4B models prompted zero-shot (0.47 to 0.51 in cross-validation).
 
 ![Scatter plot of macro-F1 against parameter count (log scale). The fine-tuned 0.5B model sits at the top; the zero-shot 4B models sit near 0.47–0.51.](images/macro-f1-vs-size.png)
-*Macro-F1 against model size. Circles are cross-validation scores, squares are test scores, so read the comparison between them as approximate.*
-- **Transition:** it looks like the problem is solved.
+*Macro-F1 against model size. Circles are cross-validation scores, squares are test scores, so compare across shapes with care.*
 
-## 3. Stress tests: the gain disappears (~350 words)
+The smallest LLM, six minutes of training, the best score of the course. Case closed? Not quite.
 
-Keep to one sentence and one number per test. The figure does the rest.
+## Three ways to break it
 
-- **Different domain:** GoEmotions Reddit comments (Demszky et al., 2020), limited to our six emotions. LoRA scores 0.450 and zero-shot 0.451, a tie (paired 95% interval −0.04 to +0.04). `love` F1 falls from 0.69 (zero-shot) to 0.20 (LoRA).
-  - TODO: run the LLMs on the normalised OOD set (lowercase, no punctuation, like the training tweets). Without it, someone can say LoRA only fails on Reddit formatting.
-- **Paraphrases:** 600 tweets reworded by DIPPER, a paraphrasing model (Krishna et al., 2023). Macro-F1 drops by 0.18 for LoRA and by 0.04 for zero-shot.
-  - Caveat: two AI reviewers judged that about 30% of the paraphrases may change or weaken the emotion.
-  - TODO: report the result on the 42 pairs both reviewers rated valid.
-- **Typos:** we expected subword tokens to help, since `happpy` still shares pieces with `happy`. They didn't. At 40% typos, LoRA drops by 0.22 and the logistic regression by 0.21. The difference is not significant at any typo rate.
-  - Caveat: the zero-shot model drops only 0.05 because it starts low (0.23). That's a floor effect, not robustness.
+A test set drawn from the same tweets as the training data only tells you how a model handles more of the same. So we tried three changes the models never saw in training.
 
-![Line chart of test macro-F1 as the typo rate rises from 0% to 40%. LoRA falls from 0.88 to 0.66, the BiLSTM from 0.85 to 0.61, logistic regression from 0.81 to 0.60, zero-shot from 0.23 to 0.17.](images/typos.png)
-*Test macro-F1 as typos increase. The LoRA line runs parallel to the word-based models from Projects 1 and 2.*
-- **Figure (main figure of the post):** each system's macro-F1 on test, OOD, paraphrases and 40% typos.
-  - TODO: this figure doesn't exist in the notebooks yet. It needs to be made (the numbers are all in part3/project.ipynb).
+![Three slope charts of macro-F1 before and after each stress test. Reddit: LoRA 0.88 to 0.45, zero-shot 0.23 to 0.45, BiLSTM 0.85 to 0.41, logistic regression 0.81 to 0.33. Paraphrases: LoRA 0.90 to 0.72, zero-shot 0.28 to 0.24. Typos: LoRA 0.88 to 0.66, BiLSTM 0.85 to 0.61, logistic regression 0.81 to 0.59, zero-shot 0.23 to 0.17.](images/stress-tests.png)
+*Macro-F1 before and after each stress test. The paraphrase test used a balanced 600-tweet subset and only the LLM systems.*
 
-## 4. Why: the dataset rewards word lookup (~250 words)
+**A different platform.** We took 638 Reddit comments from GoEmotions (Demszky et al., 2020) labelled with one of our six emotions. They differ from our tweets in topic, style and formatting. Every trained system dropped sharply, and LoRA landed exactly where the untuned model was: 0.450 against 0.451 (paired 95% interval −0.04 to +0.04). On love, zero-shot reached an F1 of 0.69 and LoRA 0.20.
 
-This section covers the brief's "relevance and challenges of the dataset". Keep it at full length.
+**Paraphrases.** We reworded 600 tweets with DIPPER, a paraphrasing model (Krishna et al., 2023). LoRA's macro-F1 fell from 0.90 to 0.72, and a fifth of the tweets it had right became wrong. The zero-shot model fell less, but it started at 0.28 with little to lose. Some of the drop is the paraphraser's fault: two AI reviewers judged that about 30% of a 60-pair sample weakened or changed the emotion.
 
-- The labels were assigned automatically from emotion words. TODO: check in Saravia et al. (2018) exactly how the labels were collected, and describe it accurately.
-- Project 1's most heavily weighted words are mostly emotion words themselves:
+<!-- TODO (experiment 4): add the result on the 42 pairs both reviewers accepted. -->
 
-  | Class | Top words |
-  |---|---|
-  | sadness | lethargic, unwelcome, troubled, groggy, melancholy |
-  | joy | superior, divine, sincere, valued, convinced |
-  | love | sympathetic, nostalgic, horny, naughty, fond |
-  | anger | offended, resentful, irritable, rushed, dangerous |
-  | fear | pressured, shaken, terrified, vulnerable, apprehensive |
-  | surprise | curious, impressed, amazed, dazed, surprised |
+**Typos.** This was the test we expected the LLM to win. Our earlier models look up whole words, so "happpy" is simply unknown to them. The LLM's tokenizer splits it into subword pieces, some shared with "happy". We added a typo to 10%, 20% and 40% of words. At 40%, LoRA lost 0.22 macro-F1 and the logistic regression 0.21. At no rate was the difference significant. The subword advantage never showed up.
 
-  Or use the figure instead of the table, to save words:
+In each test, the fine-tuned LLM behaved less like a language model and more like our week-one bag of words.
 
-  ![Bar charts of the five highest-weighted words per emotion in the Project 1 logistic regression.](images/top-words.png)
-  *The five words with the highest logistic-regression weight for each emotion (Project 1, averaged over 5 folds).*
+## The dataset is a word-lookup test
 
-- A logistic regression on 1,000 words already gets 0.81. LoRA's 0.90 looks like a better version of the same shortcut, so it fails in the same places: new domains, reworded texts, misspelled words.
-- **Literature:** shortcut learning (Geirhos et al., 2020), and annotation artefacts that let models score well without solving the task (Gururangan et al., 2018).
+The explanation lies in how the dataset was made. Saravia et al. (2018) collected tweets by emotion hashtag and used the hashtag as the label, a technique called distant supervision. They replaced the hashtags with a placeholder so models couldn't read off the answer. But the tweets are still full of emotion words, and many follow the template "i feel ___".
 
-## Takeaways (~150 words)
+Our week-one logistic regression shows how much that matters. Its most heavily weighted words are close synonyms of the labels:
 
-- Tie sections 1 and 3 together explicitly, so the post reads as one idea, not two. In one case the score was too low because of the answer format. In the other it was too high because of shortcuts in the dataset.
-- Practical advice:
-  - Try more than one answer format before deciding a model can't do a task.
-  - Look at probabilities, not just greedy outputs.
-  - Run at least one stress test before trusting a fine-tuned model's score.
+![Bar charts of the five highest-weighted words per emotion in the Project 1 logistic regression, for example lethargic and melancholy for sadness, terrified and apprehensive for fear, amazed and surprised for surprise.](images/top-words.png)
+*The five words with the highest logistic-regression weight for each emotion (Project 1, averaged over 5 folds).*
 
-## Limitations (~50 words)
+Knowing only which of 1,000 words appear, it reached 0.81 macro-F1. The dataset rewards one strategy: find the emotion word, map it to a label. Geirhos et al. (2020) call this a shortcut, a rule that works on the benchmark but not in the setting the benchmark stands for. It is the same kind of problem as the annotation artefacts in natural language inference datasets, where models scored well by spotting telltale words (Gururangan et al., 2018).
 
-- One paraphrase per text, checked by AI reviewers rather than humans. Random typos differ from real ones.
-- The dataset is public, so it may have been in the LLMs' training data.
+Our reading is that LoRA learned a sharper version of the same rule. It reached 0.90 by mapping cue words to labels better than any earlier model. And it breaks where the rule breaks: on Reddit, where people express emotions differently; under paraphrase, which swaps out the cue words; and under typos, which hide them.
+
+## What to take away
+
+The two halves of this post arrive at the same point from opposite directions. With letter answers, the score made a model look far worse than it was. After fine-tuning, the score made a model look far better than it was. Both times, the number described our measurement as much as the model.
+
+Three habits would have caught both:
+
+- Try more than one answer format before deciding a model can't do a task.
+- Look at the model's probabilities, not just its top answer.
+- Before trusting a fine-tuned model, test it on inputs unlike its training data: another source, a rewording, or noise.
+
+On this dataset, the expensive model and the cheap one turned out to be doing much the same thing. The test set alone would never have told us.
+
+## Limitations
+
+We used one paraphrase per tweet, checked by AI reviewers rather than people, and random typos rather than real ones. The Reddit test mixes changes in topic and formatting, which we can't separate. The datasets are public, so the LLMs may have seen them during pre-training.
 
 ## References
 
@@ -145,7 +125,7 @@ This section covers the brief's "relevance and challenges of the dataset". Keep 
 - Pennington, J., Socher, R., & Manning, C. D. (2014). GloVe: Global vectors for word representation. EMNLP.
 - Qwen Team (2024). Qwen2.5 technical report. arXiv:2412.15115.
 - Qwen Team (2025). Qwen3 technical report. arXiv:2505.09388.
-- Robinson, J., & Wingate, D. (2023). Leveraging large language models for multiple choice question answering. ICLR.
+- Robinson, J., Rytting, C. M., & Wingate, D. (2023). Leveraging large language models for multiple choice question answering. ICLR.
 - Saravia, E., Liu, H.-C. T., Huang, Y.-H., Wu, J., & Chen, Y.-S. (2018). CARER: Contextualized affect representations for emotion recognition. EMNLP.
 - Sclar, M., Choi, Y., Tsvetkov, Y., & Suhr, A. (2024). Quantifying language models' sensitivity to spurious features in prompt design. ICLR.
 - Zhao, Z., Wallace, E., Feng, S., Klein, D., & Singh, S. (2021). Calibrate before use: Improving few-shot performance of language models. ICML.
@@ -153,23 +133,24 @@ This section covers the brief's "relevance and challenges of the dataset". Keep 
 
 ## Use of AI tools
 
-<!-- Required by the brief; does not count toward the word limit. TODO: fill in what each group member actually used. -->
+<!-- Required by the brief; does not count toward the word limit. TODO: check this matches what each group member actually used, and add any other tools. -->
 
-- Coding assistants or agents used for the experiment code, and for what.
-- AI help with planning, outlining or editing this post.
-- The paraphrase quality check used two AI reviewers (an OpenAI model and Claude) instead of human annotators.
+We used AI tools in three ways:
+
+- Experiment code: we used AI coding assistants (including Claude Code) to help write and debug parts of the experiment code. We reviewed and ran all code ourselves. <!-- TODO: name the tools each member used and what for. -->
+- This post: Claude Code helped us choose the focus, draft the outline and prose, check the references and make the stress-test figure. We checked the numbers against our notebooks and edited the text.
+- Paraphrase check: the 60-pair quality check of the paraphrases was done by two AI reviewers (an OpenAI model and Claude) instead of human annotators, as stated in the post.
 
 ---
 
 ## TODO before submitting (delete this section)
 
-Most important first. Items 1–4 cover every claim in the post (about a day of work).
+Most important first. Items 1, 2 and 4 cover every claim in the post.
 
 ### Needed for the main claims
 
 - [ ] **1. Letter probabilities with calibration** (0.5B, and 4B if possible). One forward pass per text with the letter prompt: store the probabilities for A–F, subtract each letter's mean log-probability, recompute macro-F1. Supports section 1: the model knows the emotion and fails only at the letter step. Without it, section 1 only describes the result and guesses at the cause.
 - [ ] **2. Reversed and removed letter hint** (0.5B). Rerun with `(F/E/D/C/B/A)` and with no hint. If the answers switch from F to A, the model is copying the nearest letter. Can share a script with item 1.
-- [ ] **3. LLMs on the normalised OOD set** (0.5B LoRA and 0.5B zero-shot). The commands are in part3/project.ipynb ("Earlier models under domain shift"). Supports section 3: LoRA fails out of distribution because of the task, not Reddit formatting.
 
 ### Cheap analysis of results that already exist
 
@@ -178,15 +159,16 @@ Most important first. Items 1–4 cover every claim in the post (about a day of 
 
 ### Optional
 
+- [ ] 3. LLMs on the normalised OOD set (0.5B LoRA and zero-shot): would show whether LoRA's OOD drop comes from formatting or topic. Out of scope; the claim is worded to avoid needing it.
 - [ ] 6. Qwen3-4B zero-shot on OOD and paraphrases: does a larger untuned model hold up better than LoRA?
 - [ ] 7. More LoRA seeds on fold 0 (low priority: the spread across folds already covers most of it).
 - [ ] 8. Probes by layer or activation patching (only if items 1–2 confirm the effect and there's time).
 
 ### Not experiments
 
-- [ ] Make the combined stress-test figure (each system on test, OOD, paraphrases and 40% typos). The numbers are in part3/project.ipynb.
-- [ ] Check how `dair-ai/emotion` was labelled in Saravia et al. (2018) before writing section 4.
-- [ ] Verify every reference (authors, year, venue) and remove any that aren't cited.
-- [ ] Fill in the "Use of AI tools" section.
-- [ ] Write the prose for sections 1–4, the takeaways and the limitations, keeping to the word budget.
+- [x] Make the combined stress-test figure (blog/images/stress-tests.png, script blog/make_stress_figure.py).
+- [x] Check how `dair-ai/emotion` was labelled: hashtags as labels (distant supervision), hashtags replaced by a placeholder (Saravia et al., 2018).
+- [ ] Verify the references. Checked online: Saravia, Robinson (author list fixed), Zheng, Sclar, both Qwen reports. Still to check by hand: Demszky, Geirhos, Gururangan, Hu, Krishna, Pennington, Zhao. Zhao et al. is only cited once experiment 1 is in.
+- [ ] Check the drafted "Use of AI tools" section against what each member used.
+- [x] Write the prose for all sections. Slots for the experiment results are marked with TODO comments in the text.
 - [ ] Proofread, spell-check and count words (1,650 at most, excluding references and the AI disclosure).
