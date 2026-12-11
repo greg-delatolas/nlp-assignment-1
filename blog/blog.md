@@ -112,7 +112,7 @@ On this dataset, the expensive model and the cheap one turned out to be doing mu
 
 ## Limitations
 
-We used one paraphrase per tweet, checked by AI reviewers rather than people, and random typos rather than real ones. The Reddit test mixes changes in topic and formatting, which we can't separate. The datasets are public, so the LLMs may have seen them during pre-training.
+The Reddit test mixes changes in topic and formatting, which we can't separate. The datasets are public, so the LLMs may have seen them during pre-training.
 
 ## References
 
