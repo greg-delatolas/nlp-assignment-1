@@ -32,9 +32,10 @@ Both models saw the same instructions and tweets; only the answer format changed
 ![Bar charts of zero-shot macro-F1 per fold. Qwen2.5-0.5B: letters 0.018, names 0.242. Qwen3-4B: letters 0.394, names 0.466.](images/letter-vs-name.png)
 *Zero-shot macro-F1 by answer format. Bars are means over the five folds, dots are single folds.*
 
-F stands for surprise, which labels only 3% of the tweets. The 4B model coped much better: names beat letters by only 0.07.
-
 Why would a letter be so much harder than a word? Answering "fear" takes one step: read the tweet, name the feeling. Answering "E" takes two: decide it's fear, then find which letter fear was given in this prompt. Robinson et al. (2023) call this second step multiple-choice symbol binding, and show that models vary widely at it.
+
+Analyzing the results for qwen2.5-0.5B we observed that it answered F 100% of the times.
+F stands for surprise, which labels only 3% of the tweets. The 4B model coped much better: names beat letters by only 0.07.
 
 Our first guess: the model copies the last letter it sees, since the prompt ends with "(A/B/C/D/E/F)". So we reversed the hint to "(F/E/D/C/B/A)". A copying model would switch to A. Almost no answers did, and without any hint, F still won for about 90% of tweets. The pull towards F comes from the option list itself, where "(F) surprise" comes last.
 
