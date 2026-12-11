@@ -134,7 +134,7 @@ We used one paraphrase per tweet, checked by AI reviewers rather than people, an
 ## Use of AI tools
 
 
-We used AI tools in three ways:
+We used AI tools in two ways:
 
 - Experiment code: we used AI coding assistants (including Claude Code and Codex) to help write and debug parts of the experiment code. We reviewed and ran all code ourselves. 
 - This post: Claude Code helped with the refining the blog post and helping it stay under the word limit.
